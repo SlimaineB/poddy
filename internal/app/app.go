@@ -33,7 +33,6 @@ import (
 	"poddy/internal/externalauth"
 	"poddy/internal/k8s"
 	"poddy/internal/local"
-	"poddy/internal/mesh"
 	"poddy/internal/metadata"
 	"poddy/internal/metrics"
 	"poddy/internal/monitoring"
@@ -65,7 +64,7 @@ func Run(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("dotfiles: %w", err)
 	}
-	if !cfg.RegionMode && !cfg.MeshEnabled && cfg.SSHRequireAgent && cfg.AgentURL == "" && cfg.AgentAddr == "" {
+	if !cfg.RegionMode && cfg.SSHRequireAgent && cfg.AgentURL == "" && cfg.AgentAddr == "" {
 		return fmt.Errorf("workspace agent: -agent-url or -agent-addr is required when -ssh-require-agent=true")
 	}
 
@@ -205,29 +204,25 @@ func Run(ctx context.Context, args []string) error {
 		portalURL = cfg.RegionHubURL
 	}
 	manager := &k8s.Manager{
-		Client:               client,
-		Rest:                 restConfig,
-		Namespace:            cfg.Namespace,
-		Templates:            catalog,
-		DefaultTemplate:      cfg.DefaultTemplate,
-		DefaultStorageClass:  cfg.StorageClass,
-		ImageRegistry:        cfg.ImageRegistry,
-		ImageRegistryMap:     cfg.ImageRegistryMap,
-		ImagePullSecrets:     splitList(cfg.WorkspaceImagePullSecrets),
-		AuthorizedKeys:       keys,
-		SSHKeys:              keyring,
-		SSHCA:                sshCA,
-		SSHRequireAgent:      cfg.SSHRequireAgent && !cfg.RegionMode && !cfg.MeshEnabled,
-		StateConfigMap:       cfg.StateConfigMap,
-		PortalURL:            portalURL,
-		InstanceID:           cfg.InstanceID,
-		Region:               cfg.RegionName,
-		HelperImage:          templates.RewriteImageRegistryWithMap(cfg.BackupHelperImage, cfg.ImageRegistry, cfg.ImageRegistryMap),
-		AgentImage:           cfg.AgentImage,
-		MeshControlURL:       cfg.MeshControlURL,
-		MeshAuthKey:          cfg.MeshAuthKey,
-		MeshCACert:           cfg.MeshCACert,
-		MeshUnhealthyTimeout: cfg.MeshUnhealthyTimeout,
+		Client:              client,
+		Rest:                restConfig,
+		Namespace:           cfg.Namespace,
+		Templates:           catalog,
+		DefaultTemplate:     cfg.DefaultTemplate,
+		DefaultStorageClass: cfg.StorageClass,
+		ImageRegistry:       cfg.ImageRegistry,
+		ImageRegistryMap:    cfg.ImageRegistryMap,
+		ImagePullSecrets:    splitList(cfg.WorkspaceImagePullSecrets),
+		AuthorizedKeys:      keys,
+		SSHKeys:             keyring,
+		SSHCA:               sshCA,
+		SSHRequireAgent:     cfg.SSHRequireAgent && !cfg.RegionMode,
+		StateConfigMap:      cfg.StateConfigMap,
+		PortalURL:           portalURL,
+		InstanceID:          cfg.InstanceID,
+		Region:              cfg.RegionName,
+		HelperImage:         templates.RewriteImageRegistryWithMap(cfg.BackupHelperImage, cfg.ImageRegistry, cfg.ImageRegistryMap),
+		AgentImage:          cfg.AgentImage,
 	}
 	if externalAuth != nil {
 		manager.ExternalAuth = func(ctx context.Context, owner, _ string, _ string, requirements []templates.ExternalAuth) (map[string]string, error) {
@@ -299,7 +294,7 @@ func Run(ctx context.Context, args []string) error {
 	}
 	agentSigner := tunnel.NewTokenSigner(agentKey)
 	agentURL := cfg.AgentURL
-	if agentURL == "" && cfg.AgentAddr != "" && !cfg.MeshEnabled {
+	if agentURL == "" && cfg.AgentAddr != "" {
 		agentURL = localAgentURL(cfg.AgentAddr)
 	}
 	manager.AgentURL = agentURL
@@ -488,40 +483,6 @@ func Run(ctx context.Context, args []string) error {
 	if hub != nil && regionTunnel != nil {
 		hub.SetTunnel(&tunnel.PeerRegionDialer{Local: regionTunnel, Presence: presence, Address: peerAddress, Key: []byte(agentKey)})
 	}
-	var meshNode *mesh.Node
-	if cfg.MeshEnabled && !cfg.RegionMode {
-		cfg.SSHAddr = ""
-		hostname := cfg.MeshHostname
-		if hostname == "" {
-			hostname = mesh.PortalHostname(hostName())
-		}
-		startCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-		meshNode, err = mesh.Start(startCtx, mesh.Config{
-			ControlURL: cfg.MeshControlURL,
-			AuthKey:    cfg.MeshAuthKey,
-			Hostname:   hostname,
-			StateDir:   cfg.MeshStateDir,
-			Ephemeral:  true,
-			CACert:     cfg.MeshCACert,
-		})
-		cancel()
-		if err != nil {
-			log.Printf("mesh: portal node unavailable: %v", err)
-			meshNode = nil
-		} else {
-			defer meshNode.Close()
-			log.Printf("mesh: portal joined tailnet as %s", hostname)
-		}
-	}
-
-	if meshNode != nil {
-		go watchMeshPods(ctx, manager, func(ctx context.Context, workspace string) (bool, error) {
-			return meshNode.WorkspaceOnline(ctx, workspace)
-		})
-	} else {
-		go watchMeshPods(ctx, manager, nil)
-	}
-
 	sshBastion, err := startBastion(ctx, cfg, manager, keyring, metadataAuditor, agentSigner, sshCA, accessStore, regionTunnel, regionNames, presence, peerAddress, agentKey)
 	if err != nil {
 		return err
@@ -661,13 +622,8 @@ func Run(ctx context.Context, args []string) error {
 		SSHKeyPath:        sshKeyPath,
 		Windows:           windows,
 		WindowsSSHKeyPath: windowsKeyPath,
-		SSHEnabled:        cfg.SSHEnabled && (sshBastion != nil || meshNode != nil),
+		SSHEnabled:        cfg.SSHEnabled && sshBastion != nil,
 		SSHCA:             sshCA,
-		MeshEnabled:       meshNode != nil,
-		MeshLoginURL:      cfg.MeshLoginURL,
-		MeshControlURL:    cfg.MeshControlURL,
-		MeshClientAuthKey: cfg.MeshClientAuthKey,
-		MeshCACert:        cfg.MeshCACert,
 		SSHCertTTL:        cfg.SSHCertTTL,
 		VSCodeExtension: extension.Metadata{
 			ID:          cfg.VSCodeExtensionID,
@@ -846,21 +802,15 @@ func RunBastion(ctx context.Context, args []string) error {
 	go userkeys.Watch(ctx, userKeyStore, keyring, keys, cfg.SSHAllowUnmappedKeys)
 
 	manager := &k8s.Manager{
-		Client:               client,
-		Rest:                 restConfig,
-		Namespace:            cfg.Namespace,
-		AuthorizedKeys:       keys,
-		SSHKeys:              keyring,
-		SSHCA:                sshCA,
-		SSHRequireAgent:      cfg.SSHRequireAgent,
-		AgentImage:           cfg.AgentImage,
-		MeshControlURL:       cfg.MeshControlURL,
-		MeshAuthKey:          cfg.MeshAuthKey,
-		MeshCACert:           cfg.MeshCACert,
-		MeshUnhealthyTimeout: cfg.MeshUnhealthyTimeout,
+		Client:          client,
+		Rest:            restConfig,
+		Namespace:       cfg.Namespace,
+		AuthorizedKeys:  keys,
+		SSHKeys:         keyring,
+		SSHCA:           sshCA,
+		SSHRequireAgent: cfg.SSHRequireAgent,
+		AgentImage:      cfg.AgentImage,
 	}
-	go watchMeshPods(ctx, manager, nil)
-
 	agentKey := agentSecret(cfg)
 	if agentKey == "" {
 		log.Printf("workspace agent tunnel: using an ephemeral signing key; set PODDY_AGENT_KEY to match the portal")
@@ -1084,9 +1034,9 @@ func hostName() string {
 
 func startBastion(ctx context.Context, cfg config.Config, manager *k8s.Manager, keys sshkeys.Keyring, audit metadata.Auditor, signer *tunnel.TokenSigner, ca *sshca.CA, accessStore access.Store, regionTunnel *tunnel.RegionBroker, regionNames []string, presence tunnel.Presence, peerAddress, agentKey string) (*bastion.Bastion, error) {
 	if cfg.SSHAddr == "" {
-		// Mesh-only portals do not expose SSH, but they still need the
-		// cluster-internal peer dial endpoint so any replica can forward a
-		// region stream to the replica that owns the region tunnel.
+		// Portals without a public SSH listener still need the cluster-internal
+		// peer dial endpoint so any replica can forward a region stream to the
+		// replica that owns the region tunnel.
 		if cfg.AgentAddr != "" && agentKey != "" && regionTunnel != nil {
 			handler := tunnel.DialHandler{Key: []byte(agentKey), RegionTunnel: regionTunnel}
 			agentServer, err := startAgentServer(cfg.AgentAddr, handler)
@@ -1232,25 +1182,6 @@ func serve(ctx context.Context, srv *http.Server, drain func()) error {
 			return nil
 		}
 		return err
-	}
-}
-
-func watchMeshPods(ctx context.Context, manager *k8s.Manager, peerOnline k8s.MeshPeerOnlineFunc) {
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
-	offlineSince := map[string]time.Time{}
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if err := manager.RecreateUnhealthyMeshPods(ctx, k8s.MeshUnhealthyGrace); err != nil && ctx.Err() == nil {
-				log.Printf("mesh watchdog: %v", err)
-			}
-			if err := manager.RecreateOfflineMeshPods(ctx, k8s.MeshUnhealthyGrace, peerOnline, offlineSince); err != nil && ctx.Err() == nil {
-				log.Printf("mesh watchdog: %v", err)
-			}
-		}
 	}
 }
 

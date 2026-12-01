@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestAgentHealthReportsMeshReadiness(t *testing.T) {
+func TestAgentHealthReadiness(t *testing.T) {
 	health := newAgentHealth()
 	server := httptest.NewServer(health.handler())
 	defer server.Close()

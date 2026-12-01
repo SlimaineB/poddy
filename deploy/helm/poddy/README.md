@@ -41,26 +41,15 @@ Install the templates release in `workspaceNamespace` (the release namespace abo
 
 ## Desktop SSH transports
 
-The Poddy extension supports two desktop transports and the portal chooses one:
-
-- When the portal has a desktop dialer (the normal in-cluster case), it returns
-  `transport: portal`. The extension opens an authenticated WebSocket to
-  `/api/desktop/ssh`, and the portal reaches the workspace through the region
-  tunnel or the Kubernetes port-forward API. This works for remote clients and
-  does not require the client to join the mesh. If the region has an
-  `edgeUrl`, the payload also contains `connectApi` and `connectTicket`, and the
-  extension connects directly to that regional edge.
-- The portal returns `transport: mesh` only when no desktop dialer is
-  available, for example on a local or offline portal. The bundled
-  `poddy-connect` helper then joins the Headscale/Tailscale tailnet and dials
-  `ws-<workspace>` over WireGuard. The chart does not create an SSH Service or
-  SSH listener when mesh is enabled. `mesh.authKey` (or `mesh.existingSecret`)
-  is required for the workspace agents.
+The Poddy extension opens an authenticated WebSocket to `/api/desktop/ssh`.
+The portal reaches the workspace through the region tunnel or the Kubernetes
+port-forward API. This works for remote clients without a client-side network appliance.
+If the region has an `edgeUrl`, the payload also contains `connectApi` and
+`connectTicket`, and the extension connects directly to that regional edge.
 
 The manual SSH listener and `ssh.publicHost` remain relevant for `ssh` and
-JetBrains Gateway when mesh is disabled. See the website documentation for
-[SSH access](https://slimaineb.github.io/poddy/ssh/) and
-[Headscale mesh](https://slimaineb.github.io/poddy/mesh/).
+JetBrains Gateway. See the website documentation for
+[SSH access](https://slimaineb.github.io/poddy/ssh/).
 
 ## Metrics
 
@@ -92,8 +81,8 @@ name (without the leading `v`) is used.
 | Parameter | Description |
 |-----------|-------------|
 | `auth.token` or `auth.existingSecret` or `oidc.enabled` | Authentication is required (token and/or OIDC). |
-| `ssh.enabled` | Enable the portal SSH listener (default `true`). Ignored for the listener when `mesh.enabled=true`. |
-| `ssh.publicHost` | **Required** when `ssh.enabled=true` and `mesh.enabled=false`. Hostname/IP users connect to. |
+| `ssh.enabled` | Enable the portal SSH listener (default `true`). |
+| `ssh.publicHost` | **Required** when `ssh.enabled=true`. Hostname/IP users connect to. |
 | `ssh.authorizedKeys` or `ssh.existingKeysSecret` | Optional administrator-managed SSH keys. Teams normally add their own key under **SSH keys** in the portal. The comment binds an administrator-managed key to an owner (`alice@example.com`, `user:alice@example.com`, or `user:token`) or marks it admin (`admin`, `*`). |
 | `ssh.existingHostKeySecret` | Optional Secret with the SSH host key. Empty generates and preserves one; set it when `replicaCount > 1` to manage rotation yourself. |
 | `database.url` or `database.existingSecret` | **Required** unless `regionManager.enabled=true`. PostgreSQL 13+ connection string. |
@@ -122,12 +111,6 @@ name (without the leading `v`) is used.
 | `ssh.ca.existingSecret` | `""` | Existing Secret with the SSH CA private key. Share it across hub and regions. |
 | `ssh.ca.keyKey` | `ssh-ca-key` | Key in the CA Secret. |
 | `ssh.ca.key` | `""` | Inline CA private key (PEM). Empty generates and preserves a random key. |
-| `mesh.enabled` | `false` | Run workspace agents on a Headscale/Tailscale tailnet. Desktop editors use the portal relay when available and mesh only when the portal cannot dial. The chart skips the portal SSH Service and listener when enabled. |
-| `mesh.agent.sidecar` | `false` | Run the mesh agent in a dedicated sidecar. The default keeps it in the workspace container; custom images must include `/usr/local/bin/poddy-agent`. |
-| `mesh.controlUrl` | `""` | Mesh control server URL. Required when `mesh.enabled=true` unless `mesh.headscale.enabled=true`. |
-| `mesh.controlNamespace` | `""` | Namespace of a remote Headscale for workspace egress. Set to the hub namespace (for example `poddy-system`) in regions that do not deploy Headscale. |
-| `mesh.controlPort` | `8080` | Headscale Service port used by the remote control-plane egress rule. |
-| `mesh.authKey` / `mesh.existingSecret` | `""` | Reusable mesh preauth key for workspace agents and the mesh desktop fallback. Required when `mesh.enabled=true` unless `mesh.existingSecret` is set. |
 | `workspaceNamespace` | `""` (release ns) | Namespace for workspace pods/PVCs. Use a dedicated namespace in production. |
 | `createWorkspaceNamespace` | `false` | Create the workspace namespace. **Warning**: uninstall deletes it. |
 | `dotfiles.url` | `""` | Portal-wide fallback dotfiles repository for users without a personal setting. |
@@ -402,28 +385,9 @@ schema, audit actions, backup, and limitations.
 helm test poddy -n poddy-system
 ```
 
-For a live HA check, deploy the lab overlay with two portal replicas and a
-PostgreSQL-backed single-active Headscale, then run:
-
-```bash
-make PODMAN=docker IMAGE_TAG=<tag> deploy-hub deploy-eu deploy-us
-make test-ha-lab
-make test-desktop-lab
-make test-mesh-lab
-```
-
-`test-ha-lab` runs `scripts/test-ha-lab.sh`. It opens a mesh SSH session and
-asserts that it survives a portal rollout, a portal pod kill, a Headscale
-restart, and a region portal rollout; it also checks that new SSH sessions keep
-working during a portal rollout. Set `WORKSPACE=<name>` to reuse a workspace, or
-leave it empty to create and delete a temporary one.
-
-`test-desktop-lab` runs `scripts/test-desktop-lab.sh`. It creates a region
-workspace, checks that the desktop payload uses the portal relay, enrolls a
-temporary key, and connects through every portal replica. `test-mesh-lab` runs
-`scripts/test-mesh-lab.sh`; it refuses to run unless exactly one Headscale
-replica is active, then checks the workspace node in Headscale and connects a
-fresh mesh client to the workspace.
+`test-desktop-lab` runs `scripts/test-desktop-lab.sh` against a running lab.
+It creates a region workspace, checks the desktop payload, and connects through
+every portal replica.
 
 ## SSH host key for HA
 
@@ -462,197 +426,7 @@ resources:
 
 Portal replicas use Kubernetes Leases to find the replica that owns a workspace
 agent or region tunnel, then forward the raw stream over the internal agent port.
-When `mesh.enabled=true`, workspace agents use the mesh and ignore the portal
-agent tunnel; the tunnel is only injected for portal-only deployments. Set
-`ssh.existingHostKeySecret` so SSH clients see a stable host key across replicas.
-
-## Headscale with PostgreSQL (single active replica)
-
-Managed Headscale always uses an external PostgreSQL database and mounts its key
-files from an existing Secret. The chart never deploys PostgreSQL and never
-creates a Headscale PVC or ReadWriteMany volume, so the lab and production use
-the same code path. Point `mesh.headscale.database` at any reachable PostgreSQL
-(RDS, Cloud SQL, or an in-cluster Service in the lab) and set
-`mesh.headscale.keys.existingSecret`.
-
-Headscale 0.29 keeps its node and IP allocation cache in memory. Multiple active
-replicas sharing PostgreSQL allocate duplicate IPs and serve divergent node
-lists, so the chart runs exactly one Headscale pod and rejects
-`mesh.headscale.replicas` values above `1`. PostgreSQL is the HA layer: a
-restarted pod reloads all state. The portal is the component you scale for HA;
-two or more portal replicas keep SSH and terminal/WebSocket sessions available
-during rollouts.
-
-A manual `kubectl scale deploy/poddy-headscale --replicas=N` bypasses the chart
-guard. Check `1 1` before debugging mesh `peer offline` reports:
-
-```bash
-kubectl -n poddy-system get deploy poddy-headscale \
-  -o jsonpath='{.spec.replicas} {.status.readyReplicas}{"\n"}'
-```
-
-Scale back to one and restart the pod if it prints anything else.
-
-For production, use the complete example in
-[`examples/values-production-ha.yaml`](examples/values-production-ha.yaml). The
-minimum production settings are:
-
-```yaml
-mesh:
-  headscale:
-    keys:
-      existingSecret: poddy-headscale-keys
-    database:
-      host: headscale-db.internal
-      port: 5432
-      name: headscale
-      user: headscale
-      ssl: verify-full
-      existingSecret: poddy-headscale-db
-      passwordKey: password
-  bootstrap:
-    enabled: false
-  existingSecret: poddy-mesh
-```
-
-What the chart does:
-
-- runs one Headscale pod behind the Service and Ingress;
-- recreates it on rollout (`Recreate`), because multiple active replicas are not
-  safe;
-- uses the external PostgreSQL database for all Headscale state;
-- mounts the Noise and DERP keys from `keys.existingSecret`; there is no
-  ReadWriteMany volume and no Headscale PVC;
-- reads `/health` for readiness (it pings the database) but uses a TCP liveness
-  probe so a database failover does not restart otherwise healthy pods;
-- sizes the PostgreSQL pool with `maxOpenConns`, `maxIdleConns`, and
-  `connMaxIdleTimeSecs` (seconds).
-
-Production requirements:
-
-1. **PostgreSQL.** Use a managed or HA PostgreSQL 13+ instance with automated
-   backups and point-of-recovery tests. Set `ssl: verify-full` when the server
-   certificate can be verified. The chart requires PostgreSQL (SQLite is not
-   supported).
-2. **Keys Secret.** Generate the Noise and DERP keys once and store them in a
-   Secret. The Secret must contain `noise_private.key` and
-   `derp_server_private.key`, live in the release namespace, and is not managed
-   by Helm, so create it out-of-band (or with your GitOps secret tooling).
-
-   ```bash
-   # Generate two distinct keys; the DERP key must differ from the Noise key.
-   docker run --rm ghcr.io/juanfont/headscale:v0.29.8 \
-     generate private-key > noise_private.key
-   docker run --rm ghcr.io/juanfont/headscale:v0.29.8 \
-     generate private-key > derp_server_private.key
-
-   kubectl -n poddy-system create secret generic poddy-headscale-keys \
-     --from-file=noise_private.key \
-     --from-file=derp_server_private.key
-   ```
-
-   Keep these files out of version control. The chart mounts the Secret at
-   `/etc/headscale-keys` read-only.
-
-   **Migrating from the old SQLite/PVC chart.** This chart no longer supports
-   SQLite, a Headscale PVC, or ReadWriteMany storage. Copy the existing keys off
-   the old claim instead of generating new ones, otherwise every node identity
-   is invalidated:
-
-   ```bash
-   kubectl -n poddy-system exec deploy/poddy-headscale -- \
-     cat /var/lib/headscale/noise_private.key > noise_private.key
-   kubectl -n poddy-system exec deploy/poddy-headscale -- \
-     cat /var/lib/headscale/derp_server_private.key > derp_server_private.key
-   kubectl -n poddy-system create secret generic poddy-headscale-keys \
-     --from-file=noise_private.key \
-     --from-file=derp_server_private.key
-   ```
-
-   The chart does not convert SQLite data to PostgreSQL. Plan a maintenance
-   window and re-enroll nodes, or migrate the database with your own tooling.
-   Do not run two Headscale replicas to avoid the maintenance window; that
-   corrupts IP allocation.
-3. **Stable mesh keys.** The bootstrap sidecar elects a leader through a
-   Kubernetes Lease and is safe and idempotent. For production you can still
-   create the keys once and disable `mesh.bootstrap.enabled`, then store them in
-   `mesh.existingSecret`:
-
-   ```bash
-   kubectl -n poddy-system exec deploy/poddy-headscale -- headscale users create poddy
-   USER_ID=$(kubectl -n poddy-system exec deploy/poddy-headscale -- \
-     headscale users list --name poddy -o json | jq -r '.[0].id')
-   kubectl -n poddy-system exec deploy/poddy-headscale -- \
-     headscale preauthkeys create --user "$USER_ID" --reusable --expiration 720h
-   kubectl -n poddy-system create secret generic poddy-mesh \
-     --from-literal=auth-key='hskey-auth-...' \
-     --from-literal=client-auth-key='hskey-auth-...'
-   ```
-
-4. **DERP.** Headscale requires at least one DERP entry. With
-   `mesh.derp.embedded=true` the chart runs the embedded DERP relay; expose its
-   STUN UDP port through the Service or a LoadBalancer. The embedded relay runs
-   in the Headscale pod, so a Headscale restart also drops every DERP-relayed
-   session. For production, prefer an external DERP map and set
-   `mesh.derp.embedded=false`. If you disable the embedded relay, set
-   `mesh.derpUrls` to one or more reachable DERP map URLs. The chart fails
-   rendering if both are empty.
-
-   To validate the mesh quickly with Tailscale's public DERP relays, start with
-   [`examples/values-public-derp.yaml`](examples/values-public-derp.yaml):
-
-   ```yaml
-   mesh:
-     derp:
-       embedded: false
-     derpUrls:
-       - https://controlplane.tailscale.com/derpmap/default
-   ```
-
-   Switch back to the private embedded relay by restoring `embedded: true` and
-   `derpUrls: []`. The Headscale Pod restarts because the rendered ConfigMap
-   changes, so expect a short mesh reconnect. Workspace egress already permits
-   TCP 443 and UDP 3478 when mesh is enabled; keep that egress open for the
-   public relays.
-
-5. **Backups.** Back up the PostgreSQL database and the keys Secret together.
-   The keys are the Noise key and, when the embedded DERP relay is enabled, the
-   DERP key. Losing them invalidates every node identity.
-
-Workspace agents keep their tsnet identity on the workspace volume, so a
-restarted pod re-enrolls as the same Headscale node. A lost control-plane
-connection no longer kills live SSH immediately: the agent waits
-`mesh.agentUnhealthyTimeout` (default `10m`) before exiting. Raise it above the
-longest Headscale restart you expect.
-
-Do not scale Headscale and the per-pod bootstrap sidecar together; the chart
-blocks that combination. For a fully managed control plane, disable the in-chart
-Headscale and set `mesh.controlUrl` to an external Tailscale/Headscale endpoint.
-
-## Single public IP and TLS endpoint
-
-Portal and Headscale can share the same load balancer, IP, and TCP port while
-keeping separate hostnames:
-
-```yaml
-ingress:
-  enabled: true
-  hosts:
-    - host: poddy.example.com
-      paths:
-        - path: /
-          pathType: Prefix
-mesh:
-  enabled: true
-  headscale:
-    host: mesh.example.com
-```
-
-Point both DNS names at the same ingress address. Keep two hostnames instead of
-serving Headscale under a path such as `/hs`: the Tailscale client hardcodes
-`/ts2021` at the root of the control server, and Headscale does not support an
-HTTP path prefix. Sharing the load balancer still gives users one public IP and
-one TLS port. STUN continues to use its own UDP port.
+Set `ssh.existingHostKeySecret` so SSH clients see a stable host key across replicas.
 
 ## Multi-region
 
@@ -735,13 +509,6 @@ The portal writes the RBAC document to the ConfigMap at runtime. `helm upgrade` 
 helm upgrade poddy oci://ghcr.io/slimaineb/charts/poddy \
   -n poddy-system --version 0.1.10 -f values.yaml
 ```
-
-This chart runs Headscale `v0.29.8`. Existing installs on an older Headscale
-must be upgraded through the intermediate Headscale releases with the database
-migrations they ship; back up the Headscale database and keys Secret first. For
-an empty install (no registered nodes), the simplest path is to create a fresh
-PostgreSQL database and keys Secret and let the bootstrap sidecar recreate the
-mesh keys.
 
 ## Uninstalling
 

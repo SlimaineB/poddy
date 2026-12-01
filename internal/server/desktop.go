@@ -16,7 +16,6 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"poddy/internal/k8s"
-	"poddy/internal/mesh"
 	"poddy/internal/region"
 	"poddy/internal/userkeys"
 )
@@ -44,7 +43,6 @@ type desktopPayload struct {
 	User          string `json:"user"`
 	SSHHost       string `json:"sshHost"`
 	SSHPort       string `json:"sshPort"`
-	Mesh          bool   `json:"mesh"`
 	Ticket        string `json:"ticket"`
 }
 
@@ -112,11 +110,7 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 	}
 	s.syncOwnerSSHKeys(r.Context(), owner)
 	s.syncWorkspaceSSHKeys(r.Context(), name)
-	log.Printf("desktop issue workspace=%s owner=%s user=%s admin=%v mesh=%v", name, owner, ownerID(id.User), admin, s.MeshEnabled)
-	if s.MeshEnabled {
-		sshHost = mesh.WorkspaceHostname(name)
-		sshPort = "22"
-	}
+	log.Printf("desktop issue workspace=%s owner=%s user=%s admin=%v", name, owner, ownerID(id.User), admin)
 	if sshHost == "" {
 		http.Error(w, "SSH is not configured", http.StatusNotImplemented)
 		return
@@ -133,16 +127,8 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	transport := "direct"
-	// Prefer the portal relay when the portal can dial the workspace. The
-	// client-side mesh helper needs a fresh Headscale netmap and repeatedly
-	// fails with a stale "peer offline" view for remote workspaces. The portal
-	// dialer uses the region tunnel or Kubernetes port-forward, which is more
-	// reliable for desktop editors. Mesh stays available when no portal dialer
-	// is configured (local/offline portals).
 	if s.DesktopDial != nil {
 		transport = "portal"
-	} else if s.MeshEnabled && s.meshClientConfig("").AuthKey != "" {
-		transport = "mesh"
 	}
 	connectAPI := ""
 	connectTicket := ""
@@ -169,7 +155,6 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 		User:          desktopRemoteUser,
 		SSHHost:       sshHost,
 		SSHPort:       sshPort,
-		Mesh:          s.MeshEnabled,
 		Ticket:        ticket,
 	})
 	if err != nil {

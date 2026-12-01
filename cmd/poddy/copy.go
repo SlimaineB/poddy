@@ -26,7 +26,6 @@ type copySSHTarget struct {
 	KeyPath string
 	Host    string
 	Port    string
-	Mesh    *cliMeshConfig
 }
 
 func runCLICP(args []string, stdout, stderr io.Writer) int {
@@ -169,28 +168,17 @@ func resolveCopyTargets(settings cliSettings, keyFlag string, workspaces []strin
 			cleanup()
 			return nil, func() {}, err
 		}
-		meshCfg, err := fetchCLIMesh(settings, workspace)
+		host, port, err := cliSSHEndpoint(settings, workspace)
 		if err != nil {
 			cleanup()
 			return nil, func() {}, err
 		}
-		host, port := "", ""
-		if meshCfg == nil {
-			host, port, err = cliSSHEndpoint(settings, workspace)
-			if err != nil {
-				cleanup()
-				return nil, func() {}, err
-			}
-		}
-		targets[workspace] = copySSHTarget{KeyPath: keyPath, Host: host, Port: port, Mesh: meshCfg}
+		targets[workspace] = copySSHTarget{KeyPath: keyPath, Host: host, Port: port}
 	}
 	return targets, cleanup, nil
 }
 
 func copySSHArgs(target copySSHTarget, workspace string, noCommand bool, forward string) []string {
-	if target.Mesh != nil {
-		return cliMeshSSHArgs(*target.Mesh, target.KeyPath, workspace, noCommand, forward)
-	}
 	return cliSSHArgs(target.Host, target.Port, target.KeyPath, workspace, noCommand, forward)
 }
 

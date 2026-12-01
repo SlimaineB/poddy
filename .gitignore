@@ -1,5 +1,4 @@
 /poddy
-/poddy-mesh-bootstrap
 /bin/
 *.test
 __pycache__/

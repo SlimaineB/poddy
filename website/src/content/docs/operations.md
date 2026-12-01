@@ -275,23 +275,6 @@ Also log:
   leave room for at least one healthy replica during drains.
 - **Database**: use a managed or HA PostgreSQL, not a single demo pod. Size
   connections for the portal replicas.
-- **Headscale control plane**: managed Headscale always uses an external
-  PostgreSQL database and a keys Secret (`mesh.headscale.keys.existingSecret`).
-  Headscale 0.29 is single-active because its node/IP cache is in memory;
-  multiple active replicas sharing PostgreSQL allocate duplicate IPs. Keep
-  `mesh.headscale.replicas` at `1` (the chart rejects higher values) and use
-  PostgreSQL for durability and fast restarts. Existing mesh data-plane
-  sessions survive a control-plane restart. The bootstrap sidecar is
-  leader-elected and idempotent. Keep at least one DERP entry (embedded or
-  `mesh.derpUrls`). Back up PostgreSQL and the keys Secret together. See
-  [Headscale mesh](mesh.md#postgresql-backed-control-plane).
-- **Kubernetes client**: the default is 50 QPS / 100 burst. Raise
-  `kubernetes.qps`/`kubernetes.burst` if many users open terminals or browser
-  IDEs at once.
-- **Namespaces**: use one release and workspace namespace per team for hard
-  isolation, or one portal with a dedicated workspace namespace. There is no
-  automatic multi-namespace tenancy inside one release.
-
 See [Kubernetes deployment](deploy.md) for the capacity guidance and HA state
 matrix.
 

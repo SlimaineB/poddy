@@ -4,72 +4,6 @@
 {{- if and .Values.ssh.enabled .Values.ssh.requireAgent (not .Values.ssh.agent.enabled) }}
 {{- fail "ssh.agent.enabled must be true when ssh.requireAgent=true" }}
 {{- end }}
-{{- $headscale := include "poddy.headscaleEnabled" . }}
-{{- $bootstrap := include "poddy.meshBootstrapEnabled" . }}
-{{- if and $headscale (not (include "poddy.headscaleHost" .)) (not .Values.mesh.headscale.serverUrl) }}
-{{- fail "mesh.headscale.host (or mesh.headscale.serverUrl, or ingress.hosts[0].host) is required when managed Headscale is enabled" }}
-{{- end }}
-{{- if $headscale }}
-{{- if gt (int .Values.mesh.headscale.replicas) 1 }}
-{{- fail "mesh.headscale.replicas must be 1: Headscale 0.29 keeps an in-memory node/IP cache and is not safe as multiple active replicas sharing PostgreSQL. Run one Headscale replica with an external PostgreSQL; the mesh data plane and agent watchdog keep existing connections alive during control-plane restarts." }}
-{{- end }}
-{{- if not .Values.mesh.headscale.keys.existingSecret }}
-{{- fail "mesh.headscale.keys.existingSecret is required when managed Headscale is enabled" }}
-{{- end }}
-{{- if not .Values.mesh.headscale.database.host }}
-{{- fail "mesh.headscale.database.host is required when managed Headscale is enabled" }}
-{{- end }}
-{{- if not .Values.mesh.headscale.database.name }}
-{{- fail "mesh.headscale.database.name is required when managed Headscale is enabled" }}
-{{- end }}
-{{- if not .Values.mesh.headscale.database.user }}
-{{- fail "mesh.headscale.database.user is required when managed Headscale is enabled" }}
-{{- end }}
-{{- if and (not .Values.mesh.headscale.database.existingSecret) (not .Values.mesh.headscale.database.password) }}
-{{- fail "mesh.headscale.database.password or existingSecret is required" }}
-{{- end }}
-{{- if and (not .Values.mesh.derp.embedded) (not .Values.mesh.derpUrls) }}
-{{- fail "mesh.derpUrls must contain at least one DERP URL when mesh.derp.embedded=false; Headscale requires a non-empty DERP map" }}
-{{- end }}
-{{- end }}
-{{- if and $headscale .Values.mesh.derp.embedded (eq .Values.mesh.headscale.service.type "NodePort") (ne (int .Values.mesh.derp.stunPort) (int .Values.mesh.derp.service.stunNodePort)) }}
-{{- fail "mesh.derp.stunPort and mesh.derp.service.stunNodePort must match for NodePort DERP/STUN" }}
-{{- end }}
-{{- if .Values.mesh.enabled }}
-{{- if and (not .Values.mesh.authKey) (not .Values.mesh.existingSecret) (not $bootstrap) }}
-{{- fail "mesh.authKey or mesh.existingSecret is required when mesh.enabled=true (or leave mesh.bootstrap.enabled=true with managed Headscale)" }}
-{{- end }}
-{{- end }}
-{{- if .Values.mesh.dex.enabled }}
-{{- if not $headscale }}
-{{- fail "managed Headscale is required when mesh.dex.enabled=true" }}
-{{- end }}
-{{- if .Values.mesh.headscale.oidc.enabled }}
-{{- fail "choose either mesh.dex.enabled or mesh.headscale.oidc.enabled, not both" }}
-{{- end }}
-{{- if not .Values.mesh.dex.users }}
-{{- fail "mesh.dex.users must contain at least one user when mesh.dex.enabled=true" }}
-{{- end }}
-{{- range $i, $user := .Values.mesh.dex.users }}
-{{- if not $user.email }}
-{{- fail (printf "mesh.dex.users[%d].email is required" $i) }}
-{{- end }}
-{{- if and (not $user.password) (not $user.passwordHash) }}
-{{- fail (printf "mesh.dex.users[%d] needs password or passwordHash" $i) }}
-{{- end }}
-{{- end }}
-{{- end }}
-{{- if or .Values.mesh.headscale.oidc.enabled .Values.mesh.dex.enabled }}
-{{- if not .Values.mesh.headscale.oidc.clientId }}
-{{- fail "mesh.headscale.oidc.clientId is required when OIDC is enabled" }}
-{{- end }}
-{{- if and .Values.mesh.headscale.oidc.enabled (not .Values.mesh.dex.enabled) (not .Values.mesh.headscale.oidc.issuer) }}
-{{- fail "mesh.headscale.oidc.issuer is required for an external OIDC provider" }}
-{{- end }}
-{{- if and .Values.mesh.headscale.oidc.enabled (not .Values.mesh.dex.enabled) (not .Values.mesh.headscale.oidc.clientSecret) (not .Values.mesh.headscale.oidc.existingSecret) }}
-{{- fail "mesh.headscale.oidc.clientSecret or existingSecret is required for an external OIDC provider" }}
-{{- end }}
-{{- end }}
 {{- if and .Values.oidc.enabled (not .Values.oidc.issuer) }}
 {{- fail "oidc.issuer is required when oidc.enabled=true" }}
 {{- end }}
@@ -132,9 +66,6 @@ spec:
         {{- if .Values.regions }}
         checksum/regions: {{ include (print $.Template.BasePath "/secret-regions.yaml") . | sha256sum }}
         {{- end }}
-        {{- if .Values.mesh.enabled }}
-        checksum/mesh: {{ include (print $.Template.BasePath "/secret-mesh.yaml") . | sha256sum }}
-        {{- end }}
         {{- if .Values.regionManager.enabled }}
         checksum/region-key: {{ include (print $.Template.BasePath "/secret-region-key.yaml") . | sha256sum }}
         {{- end }}
@@ -167,27 +98,6 @@ spec:
       {{- end }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
-      {{- if include "poddy.meshBootstrapEnabled" . }}
-      initContainers:
-        - name: mesh-bootstrap-wait
-          image: "{{ .Values.mesh.bootstrap.image | default (printf "%s:%s" .Values.image.repository (.Values.image.tag | default .Chart.AppVersion)) }}"
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: ["/poddy-mesh-bootstrap"]
-          args: ["--wait-for-files"]
-          env:
-            - name: PODDY_MESH_AUTH_KEY_FILE
-              value: /var/run/poddy-mesh/auth-key
-            - name: PODDY_MESH_CLIENT_AUTH_KEY_FILE
-              value: /var/run/poddy-mesh/client-auth-key
-            - name: PODDY_MESH_WAIT_TIMEOUT
-              value: {{ .Values.mesh.bootstrap.waitTimeout | quote }}
-          volumeMounts:
-            - name: mesh-keys
-              mountPath: /var/run/poddy-mesh
-              readOnly: true
-          securityContext:
-            {{- toYaml .Values.securityContext | nindent 12 }}
-      {{- end }}
       containers:
         - name: portal
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
@@ -203,25 +113,25 @@ spec:
             - -state-configmap={{ include "poddy.stateConfigMapName" . }}
             - -template={{ .Values.defaultTemplate }}
             - -editor=
-            {{- if and .Values.ssh.enabled (not .Values.regionManager.enabled) (not .Values.mesh.enabled) }}
+            {{- if and .Values.ssh.enabled (not .Values.regionManager.enabled) }}
             - -ssh-addr={{ .Values.ssh.addr }}
             - -ssh-host-key=/etc/poddy/ssh/{{ .Values.ssh.hostKeySecretKey }}
             {{- else }}
             - -ssh-addr=
             {{- end }}
-            {{- if or .Values.ssh.enabled .Values.mesh.enabled }}
+            {{- if .Values.ssh.enabled }}
             - -agent-addr=:{{ .Values.ssh.agent.port }}
             {{- end }}
             - -ssh-enabled={{ .Values.ssh.enabled }}
             {{- if .Values.ssh.enabled }}
             {{- if not .Values.regionManager.enabled }}
-            - -ssh-require-agent={{ if .Values.mesh.enabled }}false{{ else }}{{ .Values.ssh.requireAgent }}{{ end }}
+            - -ssh-require-agent={{ .Values.ssh.requireAgent }}
             {{- end }}
             - -ssh-drain-delay={{ .Values.ssh.drainDelay }}
             - -ssh-drain-timeout={{ .Values.ssh.drainTimeout }}
             {{- end }}
             - -ssh-user-keys-configmap={{ include "poddy.fullname" . }}-user-ssh-keys
-            {{- if and .Values.ssh.enabled .Values.ssh.agent.enabled (not .Values.regionManager.enabled) (not .Values.mesh.enabled) }}
+            {{- if and .Values.ssh.enabled .Values.ssh.agent.enabled (not .Values.regionManager.enabled) }}
             - -agent-url={{ include "poddy.agentURL" . }}
             - -agent-token-ttl={{ .Values.ssh.agent.tokenTtl }}
             {{- end }}
@@ -231,8 +141,8 @@ spec:
             - -region-hub-url={{ required "regionManager.hubUrl is required when enabled" .Values.regionManager.hubUrl }}
             - -instance-id=$(PODDY_INSTANCE_ID)
             {{- end }}
-            {{- if and .Values.ssh.enabled (not .Values.mesh.enabled) }}
-            - -ssh-public-host={{ required "ssh.publicHost is required when ssh.enabled=true and mesh.enabled=false" .Values.ssh.publicHost }}
+            {{- if .Values.ssh.enabled }}
+            - -ssh-public-host={{ required "ssh.publicHost is required when ssh.enabled=true" .Values.ssh.publicHost }}
             - -ssh-public-port={{ .Values.ssh.publicPort }}
             {{- end }}
             {{- with .Values.extraArgs }}
@@ -530,53 +440,16 @@ spec:
             - name: PODDY_SSH_ALLOW_UNMAPPED_KEYS
               value: {{ .Values.ssh.allowUnmappedKeys | quote }}
             {{- end }}
-            {{- if .Values.mesh.enabled }}
-            {{- if .Values.mesh.agent.sidecar }}
+            {{- if and .Values.ssh.enabled .Values.ssh.agent.enabled .Values.ssh.agent.sidecar }}
             - name: PODDY_AGENT_IMAGE
               value: {{ include "poddy.agentImage" . | quote }}
             {{- end }}
-            {{- else if and .Values.ssh.enabled .Values.ssh.agent.enabled .Values.ssh.agent.sidecar }}
-            - name: PODDY_AGENT_IMAGE
-              value: {{ include "poddy.agentImage" . | quote }}
-            {{- end }}
-            {{- if or .Values.ssh.enabled .Values.mesh.enabled }}
+            {{- if .Values.ssh.enabled }}
             - name: PODDY_AGENT_KEY
               valueFrom:
                 secretKeyRef:
                   name: {{ include "poddy.agentSecretName" . }}
                   key: agent-key
-            {{- end }}
-            {{- if .Values.mesh.enabled }}
-            - name: PODDY_MESH_ENABLED
-              value: "true"
-            - name: PODDY_MESH_CONTROL_URL
-              value: {{ include "poddy.meshControlURL" . | quote }}
-            - name: PODDY_MESH_LOGIN_URL
-              value: {{ default (include "poddy.meshControlURL" .) .Values.mesh.loginUrl | quote }}
-            - name: PODDY_MESH_STATE_DIR
-              value: {{ .Values.mesh.stateDir | quote }}
-            - name: PODDY_MESH_UNHEALTHY_TIMEOUT
-              value: {{ .Values.mesh.agentUnhealthyTimeout | default "10m" | quote }}
-            {{- if include "poddy.meshBootstrapEnabled" . }}
-            - name: PODDY_MESH_AUTH_KEY_FILE
-              value: /var/run/poddy-mesh/auth-key
-            - name: PODDY_MESH_CLIENT_AUTH_KEY_FILE
-              value: /var/run/poddy-mesh/client-auth-key
-            {{- end }}
-            - name: PODDY_MESH_AUTH_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "poddy.meshSecretName" . }}
-                  key: {{ .Values.mesh.authKeyKey }}
-            - name: PODDY_MESH_CLIENT_AUTH_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "poddy.meshSecretName" . }}
-                  key: {{ .Values.mesh.clientAuthKeyKey | default .Values.mesh.authKeyKey }}
-            {{- with .Values.mesh.caSecret }}
-            - name: PODDY_MESH_CA_FILE
-              value: /etc/poddy-mesh-ca/ca.crt
-            {{- end }}
             {{- end }}
             {{- if .Values.ssh.enabled }}
             - name: PODDY_SSH_CA_KEY_FILE
@@ -607,7 +480,7 @@ spec:
             - name: http
               containerPort: 8080
               protocol: TCP
-            {{- if and .Values.ssh.enabled (not .Values.regionManager.enabled) (not .Values.mesh.enabled) }}
+            {{- if and .Values.ssh.enabled (not .Values.regionManager.enabled) }}
             - name: ssh
               containerPort: 2222
               protocol: TCP
@@ -646,23 +519,9 @@ spec:
               mountPath: /etc/poddy/ssh-ca
               readOnly: true
             {{- end }}
-            {{- if and .Values.ssh.enabled (not .Values.regionManager.enabled) (not .Values.mesh.enabled) }}
+            {{- if and .Values.ssh.enabled (not .Values.regionManager.enabled) }}
             - name: ssh-host-key
               mountPath: /etc/poddy/ssh
-              readOnly: true
-            {{- end }}
-            {{- if .Values.mesh.enabled }}
-            - name: mesh-state
-              mountPath: /var/lib/poddy
-            {{- if include "poddy.meshBootstrapEnabled" . }}
-            - name: mesh-keys
-              mountPath: /var/run/poddy-mesh
-              readOnly: true
-            {{- end }}
-            {{- end }}
-            {{- if .Values.mesh.caSecret }}
-            - name: poddy-mesh-ca
-              mountPath: /etc/poddy-mesh-ca
               readOnly: true
             {{- end }}
             {{- if or .Values.regions .Values.regionsExistingSecret }}
@@ -674,30 +533,11 @@ spec:
             {{- toYaml . | nindent 12 }}
             {{- end }}
       volumes:
-        {{- if and .Values.ssh.enabled (not .Values.regionManager.enabled) (not .Values.mesh.enabled) }}
+        {{- if and .Values.ssh.enabled (not .Values.regionManager.enabled) }}
         - name: ssh-host-key
           secret:
             secretName: {{ include "poddy.sshHostKeySecretName" . }}
             defaultMode: 0444
-        {{- end }}
-        {{- if .Values.mesh.enabled }}
-        - name: mesh-state
-          emptyDir: {}
-        {{- if include "poddy.meshBootstrapEnabled" . }}
-        - name: mesh-keys
-          secret:
-            secretName: {{ include "poddy.meshSecretName" . }}
-            defaultMode: 0444
-        {{- end }}
-        {{- end }}
-        {{- if .Values.mesh.caSecret }}
-        - name: poddy-mesh-ca
-          secret:
-            secretName: {{ .Values.mesh.caSecret }}
-            defaultMode: 0444
-            items:
-              - key: {{ default "ca.crt" .Values.mesh.caKey }}
-                path: ca.crt
         {{- end }}
         {{- if .Values.ssh.enabled }}
         - name: ssh-keys

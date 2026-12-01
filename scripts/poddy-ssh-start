@@ -64,10 +64,6 @@ if [ "${PODDY_AGENT_SIDECAR:-}" != "true" ] && [ -x /usr/local/bin/poddy-agent ]
     (
       run_agent -url "$PODDY_AGENT_URL" -token "$PODDY_AGENT_TOKEN" -workspace "${PODDY_WORKSPACE_NAME:-}"
     ) &
-  elif [ -n "${PODDY_MESH_AUTH_KEY:-}" ]; then
-    (
-      run_agent
-    ) &
   fi
 fi
 

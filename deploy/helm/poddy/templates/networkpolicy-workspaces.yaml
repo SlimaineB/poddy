@@ -15,14 +15,6 @@ spec:
     - Ingress
     - Egress
   ingress:
-    {{- if .Values.mesh.enabled }}
-    - from:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-      ports:
-        - protocol: UDP
-          port: 41641
-    {{- end }}
     {{- if .Values.networkPolicy.workspace.allowPortal }}
     - from:
         - namespaceSelector:
@@ -38,47 +30,6 @@ spec:
     []
     {{- end }}
   egress:
-    {{- if .Values.mesh.enabled }}
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-      ports:
-        - protocol: TCP
-          port: 443
-        {{- if .Values.mesh.derp.embedded }}
-        - protocol: UDP
-          port: {{ .Values.mesh.derp.stunPort }}
-        {{- else }}
-        - protocol: UDP
-          port: 3478
-        {{- end }}
-        - protocol: UDP
-          port: 41641
-    {{- if include "poddy.headscaleEnabled" . }}
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: {{ .Release.Namespace }}
-          podSelector:
-            matchLabels:
-              poddy.io/component: headscale
-      ports:
-        - protocol: TCP
-          port: 8080
-    {{- end }}
-    {{- if .Values.mesh.controlNamespace }}
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: {{ .Values.mesh.controlNamespace }}
-          podSelector:
-            matchLabels:
-              poddy.io/component: headscale
-      ports:
-        - protocol: TCP
-          port: {{ .Values.mesh.controlPort | default 8080 }}
-    {{- end }}
-    {{- end }}
     {{- if .Values.networkPolicy.workspace.egress.allowDNS }}
     - to:
         - namespaceSelector:

@@ -101,17 +101,6 @@ Secret where the portal stores encrypted per-user external auth tokens.
 {{- end -}}
 
 {{/*
-Secret holding the optional PostgreSQL password for managed Headscale.
-*/}}
-{{- define "poddy.headscaleDBSecretName" -}}
-{{- if .Values.mesh.headscale.database.existingSecret -}}
-{{- .Values.mesh.headscale.database.existingSecret -}}
-{{- else -}}
-{{- printf "%s-headscale-db" (include "poddy.fullname" .) -}}
-{{- end -}}
-{{- end -}}
-
-{{/*
 Secret holding the optional PostgreSQL connection string.
 */}}
 {{- define "poddy.databaseSecretName" -}}
@@ -206,109 +195,6 @@ Secret holding the SSH certificate authority private key.
 {{- .Values.ssh.existingHostKeySecret -}}
 {{- else -}}
 {{- printf "%s-ssh-host-key" (include "poddy.fullname" .) -}}
-{{- end -}}
-{{- end -}}
-
-{{/*
-Managed Headscale is enabled automatically when the mesh is enabled and no
-external control URL is configured. Users can still force it on or off.
-*/}}
-{{- define "poddy.headscaleEnabled" -}}
-{{- if .Values.mesh.headscale.enabled -}}
-true
-{{- else if and .Values.mesh.enabled (not .Values.mesh.controlUrl) -}}
-true
-{{- end -}}
-{{- end -}}
-
-{{/*
-Public Headscale hostname. Defaults to mesh.<first ingress host>.
-*/}}
-{{- define "poddy.headscaleHost" -}}
-{{- if .Values.mesh.headscale.host -}}
-{{- .Values.mesh.headscale.host -}}
-{{- else if .Values.ingress.hosts -}}
-{{- $first := index .Values.ingress.hosts 0 -}}
-{{- if $first.host -}}
-{{- printf "mesh.%s" $first.host -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-
-{{/*
-Headscale public control URL.
-*/}}
-{{- define "poddy.headscaleURL" -}}
-{{- if .Values.mesh.headscale.serverUrl -}}
-{{- .Values.mesh.headscale.serverUrl -}}
-{{- else -}}
-{{- $host := include "poddy.headscaleHost" . -}}
-{{- if $host -}}
-{{- printf "https://%s" $host -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-
-{{/*
-Bootstrap Headscale preauth keys automatically when the mesh is enabled, the
-managed control plane is used, and the user did not provide keys.
-*/}}
-{{- define "poddy.meshBootstrapEnabled" -}}
-{{- if and .Values.mesh.enabled .Values.mesh.bootstrap.enabled (include "poddy.headscaleEnabled" .) (not .Values.mesh.existingSecret) (not .Values.mesh.authKey) (not .Values.mesh.clientAuthKey) -}}
-true
-{{- end -}}
-{{- end -}}
-
-{{/*
-Mesh control server used by the portal and workspace agents.
-*/}}
-{{- define "poddy.meshControlURL" -}}
-{{- if .Values.mesh.controlUrl -}}
-{{- .Values.mesh.controlUrl -}}
-{{- else -}}
-{{- include "poddy.headscaleURL" . -}}
-{{- end -}}
-{{- end -}}
-
-{{/*
-Secret holding the mesh preauth key.
-*/}}
-{{- define "poddy.meshSecretName" -}}
-{{- if .Values.mesh.existingSecret -}}
-{{- .Values.mesh.existingSecret -}}
-{{- else -}}
-{{- printf "%s-mesh" (include "poddy.fullname" .) -}}
-{{- end -}}
-{{- end -}}
-
-{{/*
-Dex issuer. Dex is served under /dex on the Headscale ingress so deployments
-do not need another public hostname.
-*/}}
-{{- define "poddy.dexIssuer" -}}
-{{- printf "%s/dex" (include "poddy.headscaleURL" .) -}}
-{{- end -}}
-
-{{/*
-OIDC issuer used by Headscale, either the in-chart Dex or an external IdP.
-*/}}
-{{- define "poddy.oidcIssuer" -}}
-{{- if .Values.mesh.dex.enabled -}}
-{{- include "poddy.dexIssuer" . -}}
-{{- else -}}
-{{- .Values.mesh.headscale.oidc.issuer -}}
-{{- end -}}
-{{- end -}}
-
-{{/*
-Secret holding the Headscale OIDC client secret. The same secret is mounted
-into Dex when the in-chart identity provider is enabled.
-*/}}
-{{- define "poddy.headscaleOIDCSecretName" -}}
-{{- if .Values.mesh.headscale.oidc.existingSecret -}}
-{{- .Values.mesh.headscale.oidc.existingSecret -}}
-{{- else -}}
-{{- printf "%s-headscale-oidc" (include "poddy.fullname" .) -}}
 {{- end -}}
 {{- end -}}
 

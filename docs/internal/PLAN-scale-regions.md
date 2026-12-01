@@ -16,7 +16,7 @@ Le build multi-arch CI et la licence sont hors scope.
 
 Le **seul** point qui empêche la HA du portail : pour le terminal, les IDE et
 les ports, le portail doit joindre la région (portail → région). Un WSS sortant
-atterrit sur un pod précis. Deux réponses simples, sans mesh :
+atterrit sur un pod précis. Deux réponses simples, sans overlay dédié :
 
 1. **Portail à 1 replica** : zéro code, on assume que le control plane n'est
    pas HA.
@@ -24,8 +24,8 @@ atterrit sur un pod précis. Deux réponses simples, sans mesh :
    les WSS ; le portail HA lui forwarde le trafic région via un Service
    interne. Les régions ne changent pas.
 
-Un mesh WireGuard/DERP répond à un autre besoin (P2P, latence,
-multi-cloud). Ce n'est pas nécessaire pour ce modèle.
+Un réseau pair-à-pair répond à un autre besoin (P2P, latence, multi-cloud).
+Ce n'est pas nécessaire pour ce modèle.
 
 ### Cible si aucun composant mono-replica n'est acceptable
 
@@ -43,7 +43,7 @@ partager est **qui possède quel tunnel** :
 - Mort du propriétaire : le Lease expire, la région se reconnecte à un autre
   pod et reprend la propriété. Les connexions en cours tombent, le client
   reconnecte (même comportement qu'un restart actuel).
-- Résultat : portail HA + gateway HA, sans sticky et sans mesh.
+- Résultat : portail HA + gateway HA, sans sticky et sans overlay dédié.
 
 Variante encore plus simple : si l'inbound vers les régions est acceptable
 (VPN/peering/private link), supprimer le gateway et appeler directement l'API
@@ -144,18 +144,17 @@ permet pas de cibler le pod qui possède le tunnel.
 - HA du gateway si nécessaire : sharding par région (chaque région pointe vers
   un gateway donné) plutôt qu'un Service multi-replica, sinon on retombe sur
   le problème d'affinité.
-- Effort : moyen. C'est un composant séparé, pas un mesh.
+- Effort : moyen. C'est un composant séparé, pas un overlay.
 
 **Variante sans tunnel** : si chaque région est joignable en entrée depuis le
 primaire (VPN, peering, private link), le portail appelle directement l'API du
 region manager avec l'identité signée. Plus de WSS ni de gateway, portail HA.
 Le tunnel actuel n'existe que pour éviter l'inbound vers les régions.
 
-### Option C — non retenue : tunnels multi-hub / mesh
+### Option C — non retenue : tunnels multi-hub / maillage complet
 
-- Chaque region manager ouvrirait un WSS vers chaque pod hub, ou un mesh
-  WireGuard/DERP.
-- Suppose un accès L4/DNS vers tous les pods ou une infra DERP. Surdimensionné
+- Chaque region manager ouvrirait un WSS vers chaque pod hub.
+- Suppose un accès L4/DNS vers tous les pods. Surdimensionné
   par rapport au modèle cible.
 - À ne réévaluer que si le multi-région devient central (P2P, latence,
   multi-cloud).
@@ -225,7 +224,7 @@ Constats :
 
 ## 4. Architecture retenue
 
-Pas de mesh, pas de WireGuard/DERP, pas de dépendance externe : le portail hub
+Pas d’overlay pair-à-pair, pas de dépendance externe : le portail hub
 est le control plane et le point d'entrée unique.
 
 - Les agents des workspaces hub se connectent en sortant au portail (WSS).
@@ -252,17 +251,8 @@ région, aucun composant à opérer en plus, et pas de peering/VPN.
 - [ ] Le tunnel gateway doit-il être un composant du chart `poddy` ou un chart
       séparé ?
 
-> **Mise à jour (Headscale)** : le mesh WireGuard/DERP est maintenant
-> implémenté derrière `mesh.enabled`. Les workspaces rejoignent Headscale via
-> `poddy-agent`, les utilisateurs se connectent directement à `ws-<workspace>`,
-> et le portail ne démarre plus de listener SSH lorsque le mesh est actif. Le
-> tunnel WSS reste utilisé pour l'API des régions et l'ancien mode SSH reste
-> disponible uniquement quand `mesh.enabled=false`.
-
 > **Validation multi-région sans peering (2026-11-24)** : testé avec deux
 > clusters kind isolés (`poddy-hub` + `poddy-eu`), sans VPC peering ni transit
 > gateway. Le region manager ouvre un WSS sortant vers le hub, le hub crée un
-> workspace `region=eu`, et le SSH fonctionne via le mesh Headscale/DERP et via
-> le tunnel région du portail. Le control plane reste sans mesh ; le mesh sert
-> au data plane Desktop/terminal. Procédure reproductible et limites :
-> `RUNBOOK-multi-region-kind.md`.
+> workspace `region=eu`, et le SSH fonctionne via le tunnel région du portail.
+> Le desktop suit l’`edgeUrl` régional quand il est annoncé.

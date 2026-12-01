@@ -1,32 +1,26 @@
 ---
 title: "SSH access"
-description: "Connect to workspaces through the Headscale mesh, an authenticated portal WebSocket, or the portal SSH listener."
+description: "Connect to workspaces through an authenticated portal WebSocket or the portal SSH listener."
 ---
 
-Poddy has two transports for the desktop Poddy extension, plus the portal SSH
-listener for other clients:
+The desktop Poddy extension opens an authenticated WebSocket to
+`/api/desktop/ssh`, and the portal dials the workspace through the Kubernetes
+port-forward API or the regional tunnel. When the region advertises `edgeUrl`,
+the payload also contains `connectApi` and `connectTicket`, and the extension
+connects directly to that regional edge.
 
-- **Mesh** when `mesh.enabled=true`: workspaces join a WireGuard tailnet and the
-  extension dials `ws-<workspace>` over WireGuard/DERP; see
-  [Headscale mesh](/mesh). The portal does not need an SSH listener.
-- **Portal WebSocket** otherwise: the extension opens an authenticated WebSocket
-  to `/api/desktop/ssh`, and the portal dials the workspace through the
-  Kubernetes port-forward API or the regional tunnel.
-
-When mesh is disabled, the portal SSH listener (`sshHost:sshPort`) serves the
-generated `Host poddy-ssh-*` config, manual `ssh`, and JetBrains Gateway.
-`poddy ssh` uses the mesh when it is enabled.
+The portal SSH listener (`sshHost:sshPort`) serves the generated
+`Host poddy-ssh-*` config, manual `ssh`, `poddy ssh`, and JetBrains Gateway.
 
 ## Connection paths
 
 ```text
 Desktop VS Code / Cursor (Poddy extension → poddy-connect)
-  ├─ mesh: WireGuard/DERP ─────────────────────► ws-<workspace>:22
-  │                                              workspace sshd
   └─ portal: WSS /api/desktop/ssh
-       └─ portal ── port-forward / region tunnel ─► workspace pod :22
+       ├─ portal ── port-forward / region tunnel ─► workspace pod :22
+       └─ regional edge ─────────────────────────────► workspace pod :22
 
-ssh / JetBrains Gateway (when mesh is disabled)
+ssh / JetBrains Gateway
   └─ portal :2222
        ├─ workspace agent tunnel ─► poddy-agent ─► 127.0.0.1:22
        │  (outbound WebSocket)      (workspace)      workspace sshd
@@ -36,19 +30,13 @@ ssh / JetBrains Gateway (when mesh is disabled)
 
 ### Desktop transport selection
 
-The portal returns the transport in the signed desktop payload:
+The portal returns the transport in the signed desktop payload. The normal path
+is `portal`, with optional `connectApi` and `connectTicket` for a regional edge.
+Older portals that return no transport keep the SSH jump-host fallback.
 
-1. `mesh` if `mesh.enabled=true` and a client auth key is configured
-   (`PODDY_MESH_CLIENT_AUTH_KEY`, which defaults to `mesh.authKey`).
-2. `portal` otherwise, when the portal can dial workspaces.
-3. Older portals that return no transport keep the SSH jump-host fallback.
-
-The extension follows this value automatically; users do not choose a mode. In
-mesh mode, `poddy-connect` joins Headscale with the client preauth key and dials
-the `ws-<workspace>` peer. In portal mode, it sends a short-lived desktop ticket
-to `/api/desktop/ssh`, and the portal opens the TCP stream. The portal mode works
-without a public SSH Service and is available when mesh is disabled or not
-configured.
+The extension follows this value automatically; users do not choose a mode. It
+sends a short-lived desktop ticket to `/api/desktop/ssh`, and the portal opens
+the TCP stream. This works without a public SSH Service.
 
 The workspace runs `poddy-agent` inside the main workspace container by default.
 It opens an outbound WebSocket to the portal and multiplexes TCP streams back to
@@ -286,9 +274,7 @@ CLI login endpoints are rate-limited per client IP. Use `--token` or
 into `~/.ssh/config` without touching the rest of the file. `poddy ssh` creates
 a per-workspace key, requests a short-lived certificate when certificates are
 enabled, falls back to enrolling the public key, then runs the system `ssh`
-client. When the mesh is enabled, `poddy ssh`, `poddy cp`, and
-`poddy port-forward` use the bundled helper to join the Headscale/Tailscale
-tailnet and dial the workspace over WireGuard instead of the portal SSH
+client. `poddy ssh`, `poddy cp`, and `poddy port-forward` use the portal SSH
 endpoint. `poddy port-forward` only forwards the requested local port.
 `poddy cp` streams a `tar` archive between two workspaces through the same SSH
 path; it works across regions, does not store the data in the portal, and

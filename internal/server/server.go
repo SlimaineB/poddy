@@ -56,11 +56,6 @@ type Server struct {
 	Windows           bool
 	WindowsSSHKeyPath string
 	SSHEnabled        bool
-	MeshEnabled       bool
-	MeshLoginURL      string
-	MeshControlURL    string
-	MeshClientAuthKey string
-	MeshCACert        string
 	SSHKeys           *sshkeys.Dynamic
 	SSHAdminKeys      []string
 	SSHAllowUnmapped  bool
@@ -222,8 +217,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/workspaces/{name}/desktop", s.desktop)
 	mux.HandleFunc("POST /api/desktop/enroll", s.desktopEnroll)
 	mux.HandleFunc("GET /api/desktop/ssh", s.desktopSSH)
-	mux.HandleFunc("GET /api/desktop/mesh", s.desktopMesh)
-	mux.HandleFunc("GET /api/me/mesh", s.cliMesh)
 	mux.HandleFunc("/api/workspaces/{name}/code/", s.browserVSCode)
 	mux.HandleFunc("/api/workspaces/{name}/lab", s.browserJupyterRedirect)
 	mux.HandleFunc("/api/workspaces/{name}/lab/", s.browserJupyter)
@@ -290,8 +283,6 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 		"sshCertificates":   s.SSHEnabled && s.SSHCA != nil,
 		"sshHost":           s.SSHHost,
 		"sshPort":           s.SSHPort,
-		"mesh":              s.MeshEnabled,
-		"meshLoginURL":      s.MeshLoginURL,
 		"sshKeyPath":        s.SSHKeyPath,
 		"windows":           s.Windows,
 		"windowsSSHKeyPath": s.WindowsSSHKeyPath,

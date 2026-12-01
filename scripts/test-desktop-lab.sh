@@ -3,7 +3,7 @@
 #
 # This is the regression test for the "VS Code never connects" failure:
 #   - the workspace is created in a region, not on the hub;
-#   - the portal must return transport=portal, not the client-side mesh helper;
+#   - the portal must return transport=portal;
 #   - every ready portal replica must be able to serve /api/desktop/ssh,
 #     including replicas that do not own the region tunnel;
 #   - the explicit SSH command must complete through the bundled poddy-connect
@@ -58,18 +58,6 @@ cleanup_forward() {
   FORWARD_PIDS=()
 }
 
-cleanup_mesh_node() {
-  local name=$1 hs_pod id
-  hs_pod=$(kubectl -n "$HUB_NS" get pods -l poddy.io/component=headscale -o name 2>/dev/null | head -1)
-  [[ -n "$hs_pod" ]] || return 0
-  ids=$(kubectl -n "$HUB_NS" exec "$hs_pod" -c headscale -- headscale nodes list -o json 2>/dev/null \
-    | jq -r --arg name "$name" '.[] | select(.name == $name) | .id' 2>/dev/null || true)
-  while read -r id; do
-    [[ -n "$id" ]] || continue
-    kubectl -n "$HUB_NS" exec "$hs_pod" -c headscale -- headscale nodes delete -i "$id" --force >/dev/null 2>&1 || true
-  done <<<"$ids"
-}
-
 cleanup() {
   cleanup_forward
   if [[ -n "$SSH_KEY_ID" && -n "$TOKEN" && -n "$PORTAL_URL" ]]; then
@@ -79,8 +67,6 @@ cleanup() {
   if [[ "$created_workspace" == "1" && -n "$WORKSPACE" && -n "$TOKEN" && -n "$PORTAL_URL" ]]; then
     curl -fsS -X DELETE "$PORTAL_URL/api/workspaces/$WORKSPACE" \
       -H "Authorization: Bearer $TOKEN" >/dev/null 2>&1 || true
-    sleep 3
-    cleanup_mesh_node "ws-$WORKSPACE"
   fi
   if [[ -n "$TEST_DIR" ]]; then rm -rf "$TEST_DIR"; fi
 }
@@ -119,13 +105,6 @@ if (( ${#portal_pods[@]} < 2 )); then
   fails "portal has ${#portal_pods[@]} pod(s), need at least 2 for cross-replica routing"
 else
   pass "portal has ${#portal_pods[@]} pods"
-fi
-headscale_desired=$(kubectl -n "$HUB_NS" get deploy "${HUB_RELEASE}-headscale" -o jsonpath='{.spec.replicas}' 2>/dev/null || true)
-headscale_ready=$(kubectl -n "$HUB_NS" get deploy "${HUB_RELEASE}-headscale" -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)
-if [[ "${headscale_desired:-0}" != "1" || "${headscale_ready:-0}" != "1" ]]; then
-  fails "Headscale has ${headscale_ready:-0} ready / ${headscale_desired:-0} desired replicas; exactly one active replica is required"
-else
-  pass "Headscale has one active replica"
 fi
 container_port=$(kubectl -n "$HUB_NS" get deploy "$HUB_RELEASE" -o jsonpath='{.spec.template.spec.containers[0].ports[0].containerPort}' 2>/dev/null || true)
 container_port=${container_port:-8080}
@@ -182,7 +161,7 @@ ticket=$(jq -r '.ticket // empty' <<<"$payload_json")
 transport=$(jq -r '.transport // ""' <<<"$payload_json")
 [[ -n "$ticket" ]] || { fails "desktop payload has no ticket"; exit 1; }
 if [[ "$transport" != "portal" ]]; then
-  fails "desktop transport is ${transport:-<empty>}, want portal (client-side mesh is the regression)"
+  fails "desktop transport is ${transport:-<empty>}, want portal"
 else
   pass "desktop transport is portal"
 fi

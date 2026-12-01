@@ -3,7 +3,6 @@
 package main
 
 import (
-	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -21,13 +20,11 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-
-	"poddy/internal/meshclient"
 )
 
 func main() {
 	// Some antivirus web shields set SSLKEYLOGFILE to a named pipe to MITM TLS.
-	// That breaks tsnet/DERP and makes the helper write keylog warnings; clear it.
+	// Clear it so the helper does not emit keylog warnings.
 	os.Unsetenv("SSLKEYLOGFILE")
 	log.SetFlags(0)
 	log.SetPrefix("poddy-connect: ")
@@ -43,25 +40,14 @@ func run() error {
 	ticket := flag.String("ticket", "", "desktop connection ticket")
 	ticketFile := flag.String("ticket-file", "", "file containing the desktop connection ticket")
 	ticketDir := flag.String("ticket-dir", "", "directory containing per-workspace desktop connection tickets")
-	mode := flag.String("mode", "", "connection mode: portal or mesh")
-	controlURL := flag.String("control-url", "", "mesh control server URL")
-	authKey := flag.String("auth-key", "", "mesh auth key")
-	authKeyFile := flag.String("auth-key-file", "", "file containing the mesh auth key")
-	stateDir := flag.String("state-dir", "", "writable mesh state directory")
-	hostname := flag.String("hostname", "", "mesh hostname for this client")
-	port := flag.Int("port", 22, "workspace SSH port")
-	caFile := flag.String("ca-file", "", "additional CA bundle for a private portal or mesh certificate")
+	caFile := flag.String("ca-file", "", "additional CA bundle for a private portal certificate")
 	insecure := flag.Bool("insecure", false, "disable portal TLS certificate verification")
 	timeout := flag.Duration("timeout", 20*time.Second, "WebSocket handshake timeout")
-	joinTimeout := flag.Duration("join-timeout", 60*time.Second, "mesh join timeout")
 	flag.Parse()
 
-	*workspace = meshclient.NormalizeWorkspace(*workspace)
+	*workspace = strings.TrimPrefix(strings.TrimSpace(*workspace), "poddy-desktop-")
 	if *workspace == "" {
 		return errors.New("--workspace is required")
-	}
-	if strings.EqualFold(strings.TrimSpace(*mode), "mesh") || strings.TrimSpace(*controlURL) != "" {
-		return runMeshBridge(*controlURL, *workspace, *hostname, *authKey, *authKeyFile, *stateDir, *caFile, *port, *joinTimeout)
 	}
 	if strings.TrimSpace(*portal) == "" {
 		return errors.New("--portal is required")
@@ -212,29 +198,6 @@ func copyStdinToWebSocket(ws *websocket.Conn) error {
 			return err
 		}
 	}
-}
-
-func runMeshBridge(controlURL, workspace, hostname, authKey, authKeyFile, stateDir, caFile string, port int, joinTimeout time.Duration) error {
-	key := strings.TrimSpace(authKey)
-	if key == "" && strings.TrimSpace(authKeyFile) != "" {
-		data, err := os.ReadFile(authKeyFile)
-		if err != nil {
-			return fmt.Errorf("read auth key file: %w", err)
-		}
-		key = strings.TrimSpace(string(data))
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	return meshclient.Run(ctx, meshclient.Config{
-		ControlURL:  controlURL,
-		AuthKey:     key,
-		Workspace:   workspace,
-		Hostname:    hostname,
-		StateDir:    stateDir,
-		CAFile:      caFile,
-		Port:        port,
-		JoinTimeout: joinTimeout,
-	}, os.Stdin, os.Stdout)
 }
 
 func isExpectedClose(err error) bool {
