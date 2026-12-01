@@ -127,10 +127,16 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	transport := "direct"
-	if s.MeshEnabled && s.meshClientConfig("").AuthKey != "" {
-		transport = "mesh"
-	} else if s.DesktopDial != nil {
+	// Prefer the portal relay when the portal can dial the workspace. The
+	// client-side mesh helper needs a fresh Headscale netmap and repeatedly
+	// fails with a stale "peer offline" view for remote workspaces. The portal
+	// dialer uses the region tunnel or Kubernetes port-forward, which is more
+	// reliable for desktop editors. Mesh stays available when no portal dialer
+	// is configured (local/offline portals).
+	if s.DesktopDial != nil {
 		transport = "portal"
+	} else if s.MeshEnabled && s.meshClientConfig("").AuthKey != "" {
+		transport = "mesh"
 	}
 	payload, err := json.Marshal(desktopPayload{
 		API:       requestBaseURL(r),

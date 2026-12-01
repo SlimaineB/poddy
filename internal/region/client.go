@@ -134,6 +134,20 @@ func (c *Client) Config() Config { return c.cfg }
 
 func (c *Client) SetTunnel(d TunnelDialer) { c.tunnel = d }
 
+// DialTunnel opens a raw stream through the region tunnel. The hub's
+// PeerRegionDialer makes this work from any portal replica, including replicas
+// that do not own the region's tunnel connection.
+func (c *Client) DialTunnel(ctx context.Context, target string) (net.Conn, error) {
+	if c == nil || c.tunnel == nil || !c.tunnelConnected() {
+		name := ""
+		if c != nil {
+			name = c.cfg.Name
+		}
+		return nil, fmt.Errorf("region %q tunnel is not connected", name)
+	}
+	return c.tunnel.Dial(ctx, c.cfg.Name, target)
+}
+
 func (c *Client) tunnelConnected() bool {
 	return c.tunnel != nil && c.tunnel.Connected(c.cfg.Name)
 }

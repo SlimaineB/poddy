@@ -578,10 +578,14 @@ func Run(ctx context.Context, args []string) error {
 	}
 
 	desktopDial := func(ctx context.Context, workspace string, port int) (net.Conn, error) {
-		if hub != nil && regionTunnel != nil {
+		if hub != nil {
 			regionCfg, _, err := hub.FindWorkspace(ctx, workspace, regionIdentity)
 			if err == nil {
-				return regionTunnel.Dial(ctx, regionCfg.Name, fmt.Sprintf("tcp:%s:%d", workspace, port))
+				client := hub.Client(regionCfg.Name)
+				if client == nil {
+					return nil, fmt.Errorf("region %q is not configured", regionCfg.Name)
+				}
+				return client.DialTunnel(ctx, fmt.Sprintf("tcp:%s:%d", workspace, port))
 			}
 			if !region.IsNotFound(err) {
 				return nil, err

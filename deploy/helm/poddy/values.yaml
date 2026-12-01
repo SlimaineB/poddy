@@ -415,7 +415,8 @@ mesh:
   authKey: ""
   existingSecret: ""
   authKeyKey: auth-key
-  # Optional reusable ephemeral key for desktop SSH clients. Leave empty to let
+  # Optional reusable ephemeral key for the mesh desktop fallback. The portal
+  # uses its own desktop dialer when available. Leave empty to let
   # mesh.bootstrap create it in the managed Headscale. Without it, desktop
   # clients fall back to authKey.
   clientAuthKey: ""

@@ -57,6 +57,37 @@ func TestClientUsesTunnelWithoutURL(t *testing.T) {
 	}
 }
 
+func TestClientDialTunnelUsesTunnel(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = io.WriteString(conn, "ok")
+	}()
+
+	client := NewClient(Config{Name: "eu", Key: "secret"})
+	client.SetTunnel(directTunnel{target: ln.Addr().String()})
+	conn, err := client.DialTunnel(context.Background(), "tcp:app:22")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	data, err := io.ReadAll(conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "ok" {
+		t.Fatalf("data = %q", data)
+	}
+}
+
 func TestParseAllowsTunnelOnlyRegion(t *testing.T) {
 	registry, err := Parse([]byte("regions:\n- name: eu\n  key: secret\n"))
 	if err != nil {

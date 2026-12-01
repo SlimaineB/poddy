@@ -42,14 +42,17 @@ Install the templates release in `workspaceNamespace` (the release namespace abo
 
 The Poddy extension supports two desktop transports and the portal chooses one:
 
-- With `mesh.enabled=true`, the portal returns `transport: mesh`. The bundled
-  `poddy-connect` helper joins the Headscale/Tailscale tailnet and dials
+- When the portal has a desktop dialer (the normal in-cluster case), it returns
+  `transport: portal`. The extension opens an authenticated WebSocket to
+  `/api/desktop/ssh`, and the portal reaches the workspace through the region
+  tunnel or the Kubernetes port-forward API. This works for remote clients and
+  does not require the client to join the mesh.
+- The portal returns `transport: mesh` only when no desktop dialer is
+  available, for example on a local or offline portal. The bundled
+  `poddy-connect` helper then joins the Headscale/Tailscale tailnet and dials
   `ws-<workspace>` over WireGuard. The chart does not create an SSH Service or
-  SSH listener. `mesh.authKey` (or `mesh.existingSecret`) is required.
-- Otherwise the portal returns `transport: portal`. The extension opens an
-  authenticated WebSocket to `/api/desktop/ssh`, and the portal reaches the
-  workspace through the Kubernetes port-forward API or the region tunnel. This
-  mode does not need mesh or a public SSH Service.
+  SSH listener when mesh is enabled. `mesh.authKey` (or `mesh.existingSecret`)
+  is required for the workspace agents.
 
 The manual SSH listener and `ssh.publicHost` remain relevant for `ssh` and
 JetBrains Gateway when mesh is disabled. See the website documentation for
@@ -116,12 +119,12 @@ name (without the leading `v`) is used.
 | `ssh.ca.existingSecret` | `""` | Existing Secret with the SSH CA private key. Share it across hub and regions. |
 | `ssh.ca.keyKey` | `ssh-ca-key` | Key in the CA Secret. |
 | `ssh.ca.key` | `""` | Inline CA private key (PEM). Empty generates and preserves a random key. |
-| `mesh.enabled` | `false` | Run workspace agents on a Headscale/Tailscale tailnet and make mesh the preferred desktop transport. The chart skips the portal SSH Service and listener when enabled. |
+| `mesh.enabled` | `false` | Run workspace agents on a Headscale/Tailscale tailnet. Desktop editors use the portal relay when available and mesh only when the portal cannot dial. The chart skips the portal SSH Service and listener when enabled. |
 | `mesh.agent.sidecar` | `false` | Run the mesh agent in a dedicated sidecar. The default keeps it in the workspace container; custom images must include `/usr/local/bin/poddy-agent`. |
 | `mesh.controlUrl` | `""` | Mesh control server URL. Required when `mesh.enabled=true` unless `mesh.headscale.enabled=true`. |
 | `mesh.controlNamespace` | `""` | Namespace of a remote Headscale for workspace egress. Set to the hub namespace (for example `poddy-system`) in regions that do not deploy Headscale. |
 | `mesh.controlPort` | `8080` | Headscale Service port used by the remote control-plane egress rule. |
-| `mesh.authKey` / `mesh.existingSecret` | `""` | Reusable mesh preauth key for workspaces and desktop clients. Required when `mesh.enabled=true` unless `mesh.existingSecret` is set. |
+| `mesh.authKey` / `mesh.existingSecret` | `""` | Reusable mesh preauth key for workspace agents and the mesh desktop fallback. Required when `mesh.enabled=true` unless `mesh.existingSecret` is set. |
 | `workspaceNamespace` | `""` (release ns) | Namespace for workspace pods/PVCs. Use a dedicated namespace in production. |
 | `createWorkspaceNamespace` | `false` | Create the workspace namespace. **Warning**: uninstall deletes it. |
 | `dotfiles.url` | `""` | Portal-wide fallback dotfiles repository for users without a personal setting. |
