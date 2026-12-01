@@ -3,7 +3,8 @@
 Production-ready Helm chart for the poddy Kubernetes development portal. The
 portal serves the web UI, the API, the workspace agent broker, and SSH from a
 single Deployment. Regions connect outbound to the hub; no SSH bastion or
-per-region public SSH endpoint is required.
+per-region public SSH endpoint is required. An optional regional edge removes
+the user-to-region hairpin for browser, terminal, port, and desktop traffic.
 
 ## Install
 
@@ -46,7 +47,9 @@ The Poddy extension supports two desktop transports and the portal chooses one:
   `transport: portal`. The extension opens an authenticated WebSocket to
   `/api/desktop/ssh`, and the portal reaches the workspace through the region
   tunnel or the Kubernetes port-forward API. This works for remote clients and
-  does not require the client to join the mesh.
+  does not require the client to join the mesh. If the region has an
+  `edgeUrl`, the payload also contains `connectApi` and `connectTicket`, and the
+  extension connects directly to that regional edge.
 - The portal returns `transport: mesh` only when no desktop dialer is
   available, for example on a local or offline portal. The bundled
   `poddy-connect` helper then joins the Headscale/Tailscale tailnet and dials
@@ -138,7 +141,7 @@ name (without the leading `v`) is used.
 | `vscodeExtension.releaseUrl` | GitHub release | Release page linked from the portal. Empty uses the metadata embedded in the image. |
 | `vscodeExtension.downloadUrl` | GitHub VSIX | VSIX download linked from the portal. Empty uses the metadata embedded in the image. |
 | `workspaceState.configMapName` | `""` (`<fullname>-state`) | Legacy ConfigMap read at startup to migrate stopped workspaces to StatefulSets. |
-| `regions` | `[]` | Central hub only. Region list with `name`, `key`, optional `url` fallback, `default`. Mounted as `regions.yaml`. Region SSH and API traffic use the outbound region tunnel. |
+| `regions` | `[]` | Central hub only. Region list with `name`, `key`, optional `url` fallback, optional `edgeUrl`, `default`. Mounted as `regions.yaml`. Region SSH and API traffic use the outbound region tunnel; `edgeUrl` sends browser, terminal, port, and desktop data directly to that region. |
 | `regionsExistingSecret` | `""` | Existing Secret containing `regionsKey` instead of inline `regions`. |
 | `regionsKey` | `regions.yaml` | Key in the regions Secret. |
 | `regionManager.enabled` | `false` | Run this release as a region manager trusted by a central hub. |
@@ -405,6 +408,8 @@ PostgreSQL-backed single-active Headscale, then run:
 ```bash
 make PODMAN=docker IMAGE_TAG=<tag> deploy-hub deploy-eu deploy-us
 make test-ha-lab
+make test-desktop-lab
+make test-mesh-lab
 ```
 
 `test-ha-lab` runs `scripts/test-ha-lab.sh`. It opens a mesh SSH session and
@@ -412,6 +417,13 @@ asserts that it survives a portal rollout, a portal pod kill, a Headscale
 restart, and a region portal rollout; it also checks that new SSH sessions keep
 working during a portal rollout. Set `WORKSPACE=<name>` to reuse a workspace, or
 leave it empty to create and delete a temporary one.
+
+`test-desktop-lab` runs `scripts/test-desktop-lab.sh`. It creates a region
+workspace, checks that the desktop payload uses the portal relay, enrolls a
+temporary key, and connects through every portal replica. `test-mesh-lab` runs
+`scripts/test-mesh-lab.sh`; it refuses to run unless exactly one Headscale
+replica is active, then checks the workspace node in Headscale and connects a
+fresh mesh client to the workspace.
 
 ## SSH host key for HA
 
@@ -470,6 +482,16 @@ lists, so the chart runs exactly one Headscale pod and rejects
 restarted pod reloads all state. The portal is the component you scale for HA;
 two or more portal replicas keep SSH and terminal/WebSocket sessions available
 during rollouts.
+
+A manual `kubectl scale deploy/poddy-headscale --replicas=N` bypasses the chart
+guard. Check `1 1` before debugging mesh `peer offline` reports:
+
+```bash
+kubectl -n poddy-system get deploy poddy-headscale \
+  -o jsonpath='{.spec.replicas} {.status.readyReplicas}{"\n"}'
+```
+
+Scale back to one and restart the pod if it prints anything else.
 
 For production, use the complete example in
 [`examples/values-production-ha.yaml`](examples/values-production-ha.yaml). The

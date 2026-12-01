@@ -17,6 +17,7 @@ import (
 
 	"poddy/internal/k8s"
 	"poddy/internal/mesh"
+	"poddy/internal/region"
 	"poddy/internal/userkeys"
 )
 
@@ -35,14 +36,16 @@ type desktopClaims struct {
 }
 
 type desktopPayload struct {
-	API       string `json:"api"`
-	Transport string `json:"transport,omitempty"`
-	Workspace string `json:"workspace"`
-	User      string `json:"user"`
-	SSHHost   string `json:"sshHost"`
-	SSHPort   string `json:"sshPort"`
-	Mesh      bool   `json:"mesh"`
-	Ticket    string `json:"ticket"`
+	API           string `json:"api"`
+	ConnectAPI    string `json:"connectApi,omitempty"`
+	ConnectTicket string `json:"connectTicket,omitempty"`
+	Transport     string `json:"transport,omitempty"`
+	Workspace     string `json:"workspace"`
+	User          string `json:"user"`
+	SSHHost       string `json:"sshHost"`
+	SSHPort       string `json:"sshPort"`
+	Mesh          bool   `json:"mesh"`
+	Ticket        string `json:"ticket"`
 }
 
 func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
@@ -71,8 +74,11 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 	sshPort := s.SSHPort
 	owner := ""
 	admin := s.isAdmin(id, cfg)
+	var regionCfg region.Config
 	if s.Regions != nil {
-		_, info, findErr := s.Regions.FindWorkspace(r.Context(), name, s.hubIdentity(id, admin))
+		var info region.WorkspaceInfo
+		var findErr error
+		regionCfg, info, findErr = s.Regions.FindWorkspace(r.Context(), name, s.hubIdentity(id, admin))
 		if findErr != nil {
 			writeRegionError(w, findErr)
 			return
@@ -138,15 +144,33 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 	} else if s.MeshEnabled && s.meshClientConfig("").AuthKey != "" {
 		transport = "mesh"
 	}
+	connectAPI := ""
+	connectTicket := ""
+	if regionCfg.EdgeURL != "" && transport == "portal" {
+		connectAPI = regionCfg.EdgeURL
+		connectTicket, err = region.SignEdgeTicket(regionCfg.Key, region.EdgeClaims{
+			Region:    regionCfg.Name,
+			Workspace: name,
+			Route:     region.EdgeRouteDesktop,
+			User:      ownerID(id.User),
+			Expires:   edgeTicketExpiry(region.EdgeRouteDesktop).Unix(),
+		})
+		if err != nil {
+			http.Error(w, "cannot create edge ticket", http.StatusInternalServerError)
+			return
+		}
+	}
 	payload, err := json.Marshal(desktopPayload{
-		API:       requestBaseURL(r),
-		Transport: transport,
-		Workspace: name,
-		User:      desktopRemoteUser,
-		SSHHost:   sshHost,
-		SSHPort:   sshPort,
-		Mesh:      s.MeshEnabled,
-		Ticket:    ticket,
+		API:           requestBaseURL(r),
+		ConnectAPI:    connectAPI,
+		ConnectTicket: connectTicket,
+		Transport:     transport,
+		Workspace:     name,
+		User:          desktopRemoteUser,
+		SSHHost:       sshHost,
+		SSHPort:       sshPort,
+		Mesh:          s.MeshEnabled,
+		Ticket:        ticket,
 	})
 	if err != nil {
 		http.Error(w, "cannot create ticket", http.StatusInternalServerError)

@@ -16,6 +16,7 @@ import (
 	"k8s.io/client-go/tools/remotecommand"
 
 	"poddy/internal/metadata"
+	"poddy/internal/region"
 )
 
 const (
@@ -28,6 +29,13 @@ const (
 var upgrader = websocket.Upgrader{
 	HandshakeTimeout: 10 * time.Second,
 	CheckOrigin:      sameOriginRequest,
+}
+
+var edgeWSUpgrader = websocket.Upgrader{
+	HandshakeTimeout: 10 * time.Second,
+	// Edge tickets already authenticate the connection; the terminal page is
+	// served by the central hub, so Origin is intentionally cross-host.
+	CheckOrigin: func(*http.Request) bool { return true },
 }
 
 func sameOriginRequest(r *http.Request) bool {
@@ -76,6 +84,17 @@ type controlMessage struct {
 
 func (s *Server) terminal(w http.ResponseWriter, r *http.Request) {
 	name := r.URL.Query().Get("name")
+	if s.RegionMode && s.edgeToken(r, region.EdgeRouteTerminal, 0) != "" {
+		if name == "" {
+			http.Error(w, "missing workspace name", http.StatusBadRequest)
+			return
+		}
+		if _, handled := s.edgeRequest(w, r, name, region.EdgeRouteTerminal, 0); handled {
+			return
+		}
+		s.serveTerminal(w, r, name, true)
+		return
+	}
 	if s.Regions != nil {
 		s.proxyWorkspace(w, r)
 		return
@@ -105,7 +124,10 @@ func (s *Server) terminal(w http.ResponseWriter, r *http.Request) {
 		s.denyInteractive(w, id, cfg)
 		return
 	}
+	s.serveTerminal(w, r, name, false)
+}
 
+func (s *Server) serveTerminal(w http.ResponseWriter, r *http.Request, name string, edge bool) {
 	pod, err := s.Workspaces.Get(r.Context(), name)
 	if err != nil {
 		s.auditTerminal(r, name, "error", err.Error())
@@ -118,15 +140,22 @@ func (s *Server) terminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	conn, err := upgrader.Upgrade(w, r, nil)
+	up := upgrader
+	if edge {
+		up = edgeWSUpgrader
+	}
+	conn, err := up.Upgrade(w, r, nil)
 	if err != nil {
 		s.auditTerminal(r, name, "error", err.Error())
 		return
 	}
 	defer conn.Close()
 	s.auditTerminal(r, name, "success", "")
-	stopPresence := s.trackPresence(name, ownerID(id.User), "terminal")
-	defer stopPresence()
+	if !edge {
+		id, _ := s.currentIdentity(r)
+		stopPresence := s.trackPresence(name, ownerID(id.User), "terminal")
+		defer stopPresence()
+	}
 
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()

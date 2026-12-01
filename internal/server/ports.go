@@ -12,6 +12,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"poddy/internal/k8s"
+	"poddy/internal/region"
 )
 
 const workspaceSSHPort = 22
@@ -110,6 +111,13 @@ func (s *Server) workspacePortProxy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "SSH is not available through the HTTP proxy", http.StatusBadRequest)
 		return
 	}
+	if s.RegionMode && s.edgeToken(r, region.EdgeRoutePort, port) != "" {
+		if _, handled := s.edgeRequest(w, r, name, region.EdgeRoutePort, port); handled {
+			return
+		}
+		s.serveWorkspacePort(w, r, name, port)
+		return
+	}
 
 	shareTarget := workspacePortURL(name, port)
 	id, ok := s.currentIdentity(r)
@@ -133,6 +141,10 @@ func (s *Server) workspacePortProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.serveWorkspacePort(w, r, name, port)
+}
+
+func (s *Server) serveWorkspacePort(w http.ResponseWriter, r *http.Request, name string, port int) {
 	ws, err := s.Workspaces.GetWorkspace(r.Context(), name)
 	if err != nil {
 		http.Error(w, "workspace not found", http.StatusNotFound)
@@ -272,8 +284,8 @@ func stripPortalCookies(header http.Header) {
 				continue
 			}
 			name, _, _ := strings.Cut(part, "=")
-			switch strings.TrimSpace(name) {
-			case cookieName, sessionCookie, oidcCookie, shareCookie:
+			name = strings.TrimSpace(name)
+			if name == cookieName || name == sessionCookie || name == oidcCookie || name == shareCookie || strings.HasPrefix(name, "poddy_edge_") {
 				continue
 			}
 			kept = append(kept, part)

@@ -111,16 +111,17 @@ export PODDY_SSH_KEY="$test_home/id_ed25519"
 info "checking lab topology"
 portal_desired=$(kubectl -n "$HUB_NS" get deploy "$HUB_RELEASE" -o jsonpath='{.spec.replicas}')
 portal_replicas=$(kubectl -n "$HUB_NS" get deploy "$HUB_RELEASE" -o jsonpath='{.status.readyReplicas}')
+headscale_desired=$(kubectl -n "$HUB_NS" get deploy "${HUB_RELEASE}-headscale" -o jsonpath='{.spec.replicas}')
 headscale_replicas=$(kubectl -n "$HUB_NS" get deploy "${HUB_RELEASE}-headscale" -o jsonpath='{.status.readyReplicas}')
 if [[ "${portal_replicas:-0}" -lt 2 || "${portal_desired:-0}" -lt 2 ]]; then
   fails "portal has ${portal_replicas:-0}/${portal_desired:-0} ready/desired replicas (need >= 2)"
 else
   pass "portal has $portal_desired replicas, $portal_replicas ready"
 fi
-if [[ "${headscale_replicas:-0}" -ne 1 ]]; then
-  fails "Headscale has ${headscale_replicas:-0} ready replicas (need exactly 1; multi-replica is unsafe)"
+if [[ "${headscale_desired:-0}" -ne 1 || "${headscale_replicas:-0}" -ne 1 ]]; then
+  fails "Headscale has ${headscale_replicas:-0} ready / ${headscale_desired:-0} desired replicas (need exactly 1; multi-replica is unsafe)"
 else
-  pass "Headscale has one ready replica"
+  pass "Headscale has one active replica"
 fi
 
 if [[ -z "$WORKSPACE" ]]; then

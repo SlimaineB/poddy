@@ -14,6 +14,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"poddy/internal/k8s"
+	"poddy/internal/region"
 )
 
 const (
@@ -60,6 +61,17 @@ func (s *Server) browserJupyterRedirect(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) browserIDE(w http.ResponseWriter, r *http.Request, cfg browserIDEConfig) {
 	name := r.PathValue("name")
+	route := region.EdgeRouteCode
+	if cfg.port == browserJupyterPort {
+		route = region.EdgeRouteLab
+	}
+	if s.RegionMode && s.edgeToken(r, route, 0) != "" {
+		if _, handled := s.edgeRequest(w, r, name, route, 0); handled {
+			return
+		}
+		s.serveBrowserIDE(w, r, cfg, name)
+		return
+	}
 	if s.Regions != nil {
 		s.proxyWorkspace(w, r)
 		return
@@ -86,6 +98,10 @@ func (s *Server) browserIDE(w http.ResponseWriter, r *http.Request, cfg browserI
 		return
 	}
 
+	s.serveBrowserIDE(w, r, cfg, name)
+}
+
+func (s *Server) serveBrowserIDE(w http.ResponseWriter, r *http.Request, cfg browserIDEConfig, name string) {
 	ws, err := s.Workspaces.GetWorkspace(r.Context(), name)
 	if err != nil {
 		http.Error(w, "workspace not found", http.StatusNotFound)

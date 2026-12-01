@@ -61,7 +61,7 @@ func (s *Server) proxyWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	identity := s.hubIdentity(id, s.isAdmin(id, cfg))
-	regionCfg, _, err := s.Regions.FindWorkspace(r.Context(), name, identity)
+	regionCfg, info, err := s.Regions.FindWorkspace(r.Context(), name, identity)
 	if err != nil {
 		if region.IsNotFound(err) {
 			http.Error(w, "workspace not found", http.StatusNotFound)
@@ -70,6 +70,15 @@ func (s *Server) proxyWorkspace(w http.ResponseWriter, r *http.Request) {
 		log.Printf("region lookup %s: %v", strings.ReplaceAll(strings.ReplaceAll(name, "\n", " "), "\r", " "), strings.ReplaceAll(strings.ReplaceAll(err.Error(), "\n", " "), "\r", " "))
 		regionUnavailable(w)
 		return
+	}
+	if route, port := edgeRouteForPath(r.URL.Path); route != "" && route != region.EdgeRouteTerminal && regionCfg.EdgeURL != "" {
+		allowed := (info.Access != nil && info.Access.Allowed) || (info.Owner != "" && strings.EqualFold(info.Owner, ownerID(id.User)))
+		if allowed {
+			if target, ok := s.edgeRedirectTarget(regionCfg, name, route, port, ownerID(id.User), r); ok {
+				http.Redirect(w, r, target, http.StatusTemporaryRedirect) // #nosec G710 -- Target is built from trusted region configuration.
+				return
+			}
+		}
 	}
 	client := s.Regions.Client(regionCfg.Name)
 	if client == nil {

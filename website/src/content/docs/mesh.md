@@ -97,6 +97,20 @@ terminal/WebSocket connections available during pod restarts; the mesh data
 plane is peer-to-peer and does not need the control plane for established
 sessions.
 
+Before debugging a client that reports `peer offline`, verify the lab or
+deployment really has one active Headscale:
+
+```bash
+kubectl -n poddy-system get deploy poddy-headscale \
+  -o jsonpath='{.spec.replicas} {.status.readyReplicas}{"\n"}'
+```
+
+It must print `1 1`. A manual `kubectl scale` to `2` bypasses the chart guard;
+both replicas then allocate different node addresses and return divergent node
+lists, so clients can see the workspace as offline even while its agent is
+connected. Scale back to `1` and restart the remaining pod before debugging the
+mesh client.
+
 ```yaml
 mesh:
   enabled: true
@@ -348,3 +362,8 @@ preauth key, enables mesh SSH on the hub, then installs `poddy-eu` and
 `poddy-us` with the same control URL and key. Workspaces in every region run
 the mesh agent in the workspace container and appear as `ws-<workspace>` on the
 tailnet.
+
+VPC peering is not required for the portal relay: each region portal connects
+outbound to the hub over its region tunnel. The mesh control plane must still be
+reachable from every region and client, but the WireGuard data plane uses direct
+paths or the embedded DERP relay, so cross-region mesh works without peering.

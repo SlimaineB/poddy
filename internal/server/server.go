@@ -196,6 +196,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/workspaces/{name}/metrics", s.workspaceMetrics)
 	mux.HandleFunc("GET /api/workspaces/{name}/metrics/history", s.workspaceMetricsHistory)
 	mux.HandleFunc("GET /api/workspaces/{name}/monitoring/egress", s.workspaceEgress)
+	mux.HandleFunc("GET /api/workspaces/{name}/edge", s.workspaceEdge)
 	mux.HandleFunc("GET /api/workspaces/{name}/ports", s.workspacePorts)
 	mux.HandleFunc("PUT /api/workspaces/{name}/ports/{port}/share", s.workspaceShare)
 	mux.HandleFunc("/api/workspaces/{name}/ports/{port}", s.workspacePortRedirect)

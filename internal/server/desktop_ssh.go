@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"poddy/internal/region"
 )
 
 var desktopSSHUpgrader = websocket.Upgrader{
@@ -20,6 +22,31 @@ var desktopSSHUpgrader = websocket.Upgrader{
 }
 
 func (s *Server) desktopSSH(w http.ResponseWriter, r *http.Request) {
+	if s.RegionMode {
+		token := s.edgeToken(r, region.EdgeRouteDesktop, 0)
+		if token == "" {
+			// poddy-connect sends the desktop ticket as ?ticket= for both the
+			// hub tunnel and the regional edge.
+			token = strings.TrimSpace(r.URL.Query().Get("ticket"))
+		}
+		if token != "" {
+			claims, err := region.VerifyEdgeTicket(s.RegionKey, token)
+			if err == nil {
+				workspace := strings.TrimSpace(r.URL.Query().Get("workspace"))
+				if workspace == "" {
+					workspace = claims.Workspace
+				}
+				if claims.Region != s.RegionName || claims.Workspace != workspace || claims.Route != region.EdgeRouteDesktop {
+					http.Error(w, "invalid edge ticket", http.StatusUnauthorized)
+					return
+				}
+				s.serveDesktopSSH(w, r, workspace)
+				return
+			}
+			// A desktop ticket from the hub tunnel also uses ?ticket=. If it
+			// is not an edge ticket, fall through to the desktop secret check.
+		}
+	}
 	if s.DesktopDial == nil || len(s.DesktopSecret) == 0 {
 		http.Error(w, "desktop SSH is not configured", http.StatusNotImplemented)
 		return
@@ -33,10 +60,17 @@ func (s *Server) desktopSSH(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "workspace does not match ticket", http.StatusForbidden)
 		return
 	}
+	s.serveDesktopSSH(w, r, claims.Workspace)
+}
 
-	workspaceConn, err := s.DesktopDial(r.Context(), claims.Workspace, 22)
+func (s *Server) serveDesktopSSH(w http.ResponseWriter, r *http.Request, workspace string) {
+	if s.DesktopDial == nil {
+		http.Error(w, "desktop SSH is not configured", http.StatusNotImplemented)
+		return
+	}
+	workspaceConn, err := s.DesktopDial(r.Context(), workspace, 22)
 	if err != nil {
-		log.Printf("desktop ssh %s: %v", claims.Workspace, err)
+		log.Printf("desktop ssh %s: %v", workspace, err)
 		http.Error(w, "workspace is not reachable", http.StatusBadGateway)
 		return
 	}

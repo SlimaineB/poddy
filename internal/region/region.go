@@ -13,6 +13,7 @@ type Config struct {
 	Name        string  `json:"name" yaml:"name"`
 	DisplayName string  `json:"displayName,omitempty" yaml:"displayName,omitempty"`
 	URL         string  `json:"url" yaml:"url"`
+	EdgeURL     string  `json:"edgeUrl,omitempty" yaml:"edgeUrl,omitempty"`
 	Key         string  `json:"key" yaml:"key"`
 	SSHHost     string  `json:"sshHost,omitempty" yaml:"sshHost,omitempty"`
 	SSHPort     string  `json:"sshPort,omitempty" yaml:"sshPort,omitempty"`
@@ -52,6 +53,7 @@ func Parse(raw []byte) (*Registry, error) {
 	for i, cfg := range file.Regions {
 		cfg.Name = strings.TrimSpace(cfg.Name)
 		cfg.URL = strings.TrimRight(strings.TrimSpace(cfg.URL), "/")
+		cfg.EdgeURL = strings.TrimRight(strings.TrimSpace(cfg.EdgeURL), "/")
 		cfg.DisplayName = strings.TrimSpace(cfg.DisplayName)
 		cfg.SSHHost = strings.TrimSpace(cfg.SSHHost)
 		cfg.SSHPort = strings.TrimSpace(cfg.SSHPort)

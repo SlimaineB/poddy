@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"poddy/internal/region"
 )
 
 func TestDesktopSSHBridgesWebSocketToWorkspace(t *testing.T) {
@@ -78,5 +81,59 @@ func TestDesktopSSHRejectsMissingTicket(t *testing.T) {
 	s.desktopSSH(rec, httptest.NewRequest(http.MethodGet, "/api/desktop/ssh", nil))
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusUnauthorized)
+	}
+}
+
+func TestDesktopSSHRegionAcceptsTunnelTicketFallback(t *testing.T) {
+	t.Parallel()
+	s := &Server{
+		RegionMode:    true,
+		RegionKey:     "shared",
+		RegionName:    "eu",
+		DesktopSecret: []byte("desktop-test-secret"),
+		DesktopDial: func(context.Context, string, int) (net.Conn, error) {
+			return nil, errors.New("workspace unavailable")
+		},
+	}
+	ticket, err := s.signDesktopTicket(desktopClaims{
+		Owner:     "alice@example.com",
+		Workspace: "alice-ws",
+		Audience:  desktopTicketAudience,
+		Expires:   time.Now().Add(time.Minute).Unix(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/desktop/ssh?workspace=alice-ws&ticket="+url.QueryEscape(ticket), nil)
+	rec := httptest.NewRecorder()
+	s.desktopSSH(rec, req)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestDesktopSSHRegionAcceptsEdgeTicket(t *testing.T) {
+	t.Parallel()
+	s := &Server{
+		RegionMode: true,
+		RegionKey:  "shared",
+		RegionName: "eu",
+		DesktopDial: func(context.Context, string, int) (net.Conn, error) {
+			return nil, errors.New("workspace unavailable")
+		},
+	}
+	ticket, err := region.SignEdgeTicket("shared", region.EdgeClaims{
+		Region:    "eu",
+		Workspace: "alice-ws",
+		Route:     region.EdgeRouteDesktop,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/desktop/ssh?workspace=alice-ws&ticket="+url.QueryEscape(ticket), nil)
+	rec := httptest.NewRecorder()
+	s.desktopSSH(rec, req)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 }

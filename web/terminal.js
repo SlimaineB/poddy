@@ -44,47 +44,69 @@ fit.fit();
 term.focus();
 
 const proto = location.protocol === "https:" ? "wss:" : "ws:";
-let url = `${proto}//${location.host}/ws?name=${encodeURIComponent(name)}`;
-if (token) url += `&token=${encodeURIComponent(token)}`;
-
-const ws = new WebSocket(url);
-ws.binaryType = "arraybuffer";
+let ws = null;
 
 const encoder = new TextEncoder();
 
-ws.onopen = () => {
-  setStatus("connected", "connected");
-  resize();
-  term.focus();
-};
+function connect(url) {
+  ws = new WebSocket(url);
+  ws.binaryType = "arraybuffer";
 
-ws.onmessage = (event) => {
-  if (typeof event.data === "string") {
-    term.write(event.data);
-  } else {
-    term.write(new Uint8Array(event.data));
-  }
-};
+  ws.onopen = () => {
+    setStatus("connected", "connected");
+    resize();
+    term.focus();
+  };
 
-ws.onclose = () => {
-  setStatus("disconnected", "disconnected");
-  term.write("\r\n\x1b[31m[disconnected]\x1b[0m\r\n");
-};
+  ws.onmessage = (event) => {
+    if (typeof event.data === "string") {
+      term.write(event.data);
+    } else {
+      term.write(new Uint8Array(event.data));
+    }
+  };
 
-ws.onerror = () => {
-  setStatus("disconnected", "disconnected");
-};
+  ws.onclose = () => {
+    setStatus("disconnected", "disconnected");
+    term.write("\r\n\x1b[31m[disconnected]\x1b[0m\r\n");
+  };
+
+  ws.onerror = () => {
+    setStatus("disconnected", "disconnected");
+  };
+}
+
+async function terminalSocketURL() {
+  let url = `${proto}//${location.host}/ws?name=${encodeURIComponent(name)}`;
+  if (token) url += `&token=${encodeURIComponent(token)}`;
+  try {
+    let endpoint = `/api/workspaces/${encodeURIComponent(name)}/edge?kind=terminal`;
+    if (token) endpoint += `&token=${encodeURIComponent(token)}`;
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    const res = await fetch(endpoint, { headers });
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.url && data.ticket) {
+        const target = new URL(data.url);
+        target.searchParams.set("edge", data.ticket);
+        url = target.toString().replace(/^http/, "ws");
+      }
+    }
+  } catch {}
+  return url;
+}
 
 term.onData((data) => {
-  if (ws.readyState === WebSocket.OPEN) ws.send(encoder.encode(data));
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(encoder.encode(data));
 });
 
 function resize() {
   fit.fit();
-  if (ws.readyState === WebSocket.OPEN) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
   }
 }
 
 window.addEventListener("resize", resize);
 setTimeout(resize, 100);
+terminalSocketURL().then(connect);

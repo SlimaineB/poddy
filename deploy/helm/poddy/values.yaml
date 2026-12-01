@@ -189,11 +189,13 @@ workspace:
 # hub at a region manager's portal Service. Prefer regionsExistingSecret in
 # production: it must contain regions.yaml with the same structure. When regions
 # are configured, the hub proxies region API and SSH traffic through the
-# outbound region tunnel.
+# outbound region tunnel. Set edgeUrl to send browser, terminal, port, and
+# desktop traffic directly to that region's edge ingress instead.
 regions: []
 # - name: eu
 #   displayName: Europe
 #   key: a-long-random-region-key
+#   edgeUrl: https://edge.eu.example.com
 #   sshHost: ssh.eu.example.com
 #   sshPort: 2222
 #   lat: 50.1109

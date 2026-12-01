@@ -372,9 +372,11 @@ async function writeSSHConfig(payload, priv, context, mesh) {
       fs.mkdirSync(portalDir, { recursive: true, mode: 0o700 });
       cleanupLegacyDirs(portalDir);
       const ticketFile = path.join(portalDir, `${workspace}.ticket`);
-      fs.writeFileSync(ticketFile, `${payload.ticket}\n`, { mode: 0o600 });
+      const connectAPI = (payload.connectApi || payload.api).replace(/\/$/, "");
+      const connectTicket = payload.connectTicket || payload.ticket;
+      fs.writeFileSync(ticketFile, `${connectTicket}\n`, { mode: 0o600 });
       lines.push(
-        `  ProxyCommand "${helper}" --portal "${payload.api.replace(/\/$/, "")}" --workspace "%n" --ticket-dir "${portalDir.replace(/\\/g, "/")}" --timeout 15s`,
+        `  ProxyCommand "${helper}" --portal "${connectAPI}" --workspace "%n" --ticket-dir "${portalDir.replace(/\\/g, "/")}" --timeout 15s`,
         "  StrictHostKeyChecking accept-new",
         "  LogLevel ERROR"
       );

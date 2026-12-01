@@ -25,7 +25,7 @@ type identity struct {
 func (s *Server) auth(next http.Handler) http.Handler {
 	if s.RegionMode {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if isPublic(r.URL.Path) || shareRequestAllowed(r) {
+			if isPublic(r.URL.Path) || shareRequestAllowed(r) || isEdgePath(r.URL.Path) {
 				next.ServeHTTP(w, r)
 				return
 			}

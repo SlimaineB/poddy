@@ -16,15 +16,21 @@ Browser ──► central hub ── signed identity ──► region tunnel (eu
 region manager ── outbound WSS ──► central hub
 ```
 
-Each region manager opens an outbound WebSocket tunnel to the hub. The hub
-routes workspace HTTP and WebSocket traffic through that tunnel, so it does not
-need inbound access to the region cluster and no VPN peering is required. The
-hub sends `X-Poddy-Region-Identity`, an HMAC-signed short-lived identity
-(2 minutes) containing the user and admin flag. Region managers reject every
-untrusted request, including direct browser requests without the signature.
-Workspace operations, logs, terminal WebSocket, browser VS Code, SSH details,
-desktop tickets, and external-auth workspace callbacks are routed by the hub.
-SSH public keys are replicated from the hub registry to every region.
+Each region manager opens an outbound WebSocket tunnel to the hub, so the hub
+does not need inbound access to the region cluster and no VPN peering is
+required. The hub sends `X-Poddy-Region-Identity`, an HMAC-signed short-lived
+identity (2 minutes) containing the user and admin flag. Region managers reject
+every untrusted request, including direct browser requests without the
+signature. Workspace operations, logs, SSH details, desktop tickets, and
+external-auth workspace callbacks are routed by the hub, and SSH public keys are
+replicated from the hub registry to every region.
+
+For low-latency browser IDE, terminal, port, and desktop traffic, configure a
+public `edgeUrl` on the region. The hub still owns login, authorization, the
+workspace list, and ticket issuance. It redirects the user to the regional edge
+with a signed, short-lived, workspace-scoped ticket. The edge verifies that
+ticket locally and talks to the workspace without relaying bytes through the
+hub. Regions without `edgeUrl` keep using the tunnel fallback.
 
 ## What lives where
 
@@ -39,16 +45,22 @@ SSH public keys are replicated from the hub registry to every region.
 | Access grants, presence, and quotas | Yes (PostgreSQL) | Proxied to hub |
 | Region key and signed identity | Verifies region keys | Trusts hub signature |
 | Outbound tunnel to hub | Accepts | Opens |
+| Public regional edge (optional) | Issues edge tickets | Serves IDE/terminal/ports/desktop |
 
-Region managers do not need OIDC. They only accept requests signed by the hub.
-Do not expose a region manager portal Service publicly; the hub proxies all
-user traffic through the outbound tunnel.
+Region managers do not need OIDC. They only accept requests signed by the hub,
+or a signed workspace-scoped edge ticket on the data-plane paths. Do not expose
+the region manager control-plane API without protection; the hub is the only
+public control-plane entry point. When using a regional edge, expose only the
+dedicated edge hostname and restrict it to `/ws` and the workspace data-plane
+paths from your ingress if possible.
 
 ### Network requirements
 
 - Hub ingress: HTTPS/WSS `443` from users and from region managers. The ingress
   must forward WebSocket upgrades for `/api/internal/region/tunnel`.
 - Region manager egress: HTTPS/WSS to `regionManager.hubUrl`.
+- Optional regional edge ingress: HTTPS/WSS `443` from users for `/ws` and
+  `/api/workspaces/*`. The ingress must forward WebSocket upgrades for `/ws`.
 - No hub-to-region inbound path and no VPN peering are required.
 - No region SSH endpoint, load balancer, peering, or inbound firewall rule is
   required. Users connect to the hub SSH endpoint for every workspace.

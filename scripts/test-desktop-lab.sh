@@ -120,6 +120,13 @@ if (( ${#portal_pods[@]} < 2 )); then
 else
   pass "portal has ${#portal_pods[@]} pods"
 fi
+headscale_desired=$(kubectl -n "$HUB_NS" get deploy "${HUB_RELEASE}-headscale" -o jsonpath='{.spec.replicas}' 2>/dev/null || true)
+headscale_ready=$(kubectl -n "$HUB_NS" get deploy "${HUB_RELEASE}-headscale" -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)
+if [[ "${headscale_desired:-0}" != "1" || "${headscale_ready:-0}" != "1" ]]; then
+  fails "Headscale has ${headscale_ready:-0} ready / ${headscale_desired:-0} desired replicas; exactly one active replica is required"
+else
+  pass "Headscale has one active replica"
+fi
 container_port=$(kubectl -n "$HUB_NS" get deploy "$HUB_RELEASE" -o jsonpath='{.spec.template.spec.containers[0].ports[0].containerPort}' 2>/dev/null || true)
 container_port=${container_port:-8080}
 
