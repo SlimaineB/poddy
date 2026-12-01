@@ -28,9 +28,9 @@ it.
 
 ## Install Headscale through the chart
 
-The chart defaults to a single-replica Headscale server with SQLite and a PVC.
-That is the development and small-install path. It also runs the Headscale
-embedded DERP relay, so no Tailscale DERP service or external DERP container is
+Managed Headscale always uses PostgreSQL and mounts its key files from a Secret.
+There is no SQLite or PVC mode. The chart also runs the Headscale embedded DERP
+relay by default, so no Tailscale DERP service or external DERP container is
 required. Tailscale's public DERP map is not loaded by default.
 
 ```yaml
@@ -42,6 +42,15 @@ mesh:
     tlsSecret: mesh-example-tls
     annotations:
       cert-manager.io/cluster-issuer: letsencrypt
+    keys:
+      existingSecret: poddy-headscale-keys
+    database:
+      host: postgres.example.internal
+      port: 5432
+      name: headscale
+      user: headscale
+      ssl: require
+      existingSecret: poddy-headscale-db
   derp:
     embedded: true
     stunPort: 30347
@@ -68,70 +77,134 @@ so there is no external identity-provider dependency. Prefer `passwordHash`
 htpasswd -bnBC 10 "" 'change-me' | tr -d ':\n'
 ```
 
-## Production HA control plane
+## PostgreSQL-backed control plane
 
-A single Headscale replica is a single point of failure. For production, run at
-least two replicas with an external PostgreSQL database and a shared
-ReadWriteMany volume for the Headscale keys:
+Managed Headscale always uses an external PostgreSQL database and mounts its key
+files from a Secret. The chart never deploys PostgreSQL and never creates a
+Headscale PVC or ReadWriteMany volume. Point `mesh.headscale.database` at
+RDS/Cloud SQL in production, or an in-cluster PostgreSQL Service in the lab, and
+set `mesh.headscale.keys.existingSecret`.
+
+Headscale 0.29 keeps its node and IP allocation cache in memory. Running more
+than one active replica against the same PostgreSQL database is not safe: each
+replica allocates its own addresses, so nodes register with conflicting IPs and
+the views diverge. The chart therefore runs exactly one Headscale pod and
+rejects `mesh.headscale.replicas` values above `1`. PostgreSQL is the HA layer,
+not multiple Headscale replicas.
+
+For the portal, use two or more replicas. Portal HA is what keeps SSH and
+terminal/WebSocket connections available during pod restarts; the mesh data
+plane is peer-to-peer and does not need the control plane for established
+sessions.
 
 ```yaml
 mesh:
   enabled: true
-  existingSecret: poddy-mesh
-  bootstrap:
-    enabled: false
   derp:
     embedded: true
     stunPort: 30347
     service:
       stunNodePort: 30347
   headscale:
-    replicas: 2
     host: mesh.example.com
     ingressClassName: nginx
     tlsSecret: mesh-example-tls
-    storageClass: efs-sc
-    storageAccessMode: ReadWriteMany
+    keys:
+      existingSecret: poddy-headscale-keys
     database:
-      type: postgres
-      postgres:
-        host: headscale-db.internal
-        port: 5432
-        name: headscale
-        user: headscale
-        ssl: verify-full
-        existingSecret: poddy-headscale-db
-        passwordKey: password
+      host: headscale-db.internal
+      port: 5432
+      name: headscale
+      user: headscale
+      ssl: verify-full
+      existingSecret: poddy-headscale-db
+      passwordKey: password
 ```
 
-The chart requires PostgreSQL for `replicas > 1`, rejects SQLite, rejects the
-per-pod bootstrap sidecar with multiple replicas, and refuses to render when the
-embedded DERP relay is disabled and `mesh.derpUrls` is empty. Create the mesh
-preauth keys once and store them in `mesh.existingSecret`:
+Generate two distinct key files once, create the Secret, and keep the files out
+of version control:
+
+```bash
+docker run --rm ghcr.io/juanfont/headscale:v0.29.8 \
+  generate private-key > noise_private.key
+docker run --rm ghcr.io/juanfont/headscale:v0.29.8 \
+  generate private-key > derp_server_private.key
+kubectl -n poddy-system create secret generic poddy-headscale-keys \
+  --from-file=noise_private.key \
+  --from-file=derp_server_private.key
+```
+
+The chart always requires PostgreSQL and `mesh.headscale.keys.existingSecret`.
+The bootstrap sidecar elects a leader through a Kubernetes Lease and creates
+reusable preauth keys when `mesh.existingSecret` is empty, so it is safe and
+idempotent. The chart refuses to render when the embedded DERP relay is disabled
+and `mesh.derpUrls` is empty. The keys Secret must be in the release namespace
+and is not managed by Helm, so create it out-of-band (or with your GitOps secret
+tooling).
+
+If you are moving an existing install from the old SQLite/PVC chart, copy the
+existing key files out of the claim instead of generating new ones, otherwise
+every node identity is invalidated:
+
+```bash
+kubectl -n poddy-system exec deploy/poddy-headscale -- \
+  cat /var/lib/headscale/noise_private.key > noise_private.key
+kubectl -n poddy-system exec deploy/poddy-headscale -- \
+  cat /var/lib/headscale/derp_server_private.key > derp_server_private.key
+kubectl -n poddy-system create secret generic poddy-headscale-keys \
+  --from-file=noise_private.key \
+  --from-file=derp_server_private.key
+```
+
+The chart no longer supports SQLite, a Headscale PVC, or ReadWriteMany storage,
+and it does not convert SQLite data to PostgreSQL. Plan a maintenance window and
+re-enroll nodes, or migrate the database with your own tooling. Do not run two
+Headscale replicas to avoid the maintenance window; that corrupts IP
+allocation.
+
+Create the mesh preauth keys once if you disable the bootstrap sidecar and store
+them in `mesh.existingSecret`:
 
 ```bash
 kubectl -n poddy-system exec deploy/poddy-headscale -- headscale users create poddy
+USER_ID=$(kubectl -n poddy-system exec deploy/poddy-headscale -- \
+  headscale users list --name poddy -o json | jq -r '.[0].id')
 kubectl -n poddy-system exec deploy/poddy-headscale -- \
-  headscale preauthkeys create --user poddy --reusable --expiration 720h
+  headscale preauthkeys create --user "$USER_ID" --reusable --expiration 720h
 kubectl -n poddy-system create secret generic poddy-mesh \
-  --from-literal=auth-key='tskey-auth-...' \
-  --from-literal=client-auth-key='tskey-auth-...'
+  --from-literal=auth-key='hskey-auth-...' \
+  --from-literal=client-auth-key='hskey-auth-...'
 ```
 
-The shared claim must contain `private.key`, `noise_private.key`, and, when the
-embedded DERP relay is enabled, `derp_server_private.key`. A `ReadWriteOnce`
-local-path volume is not multi-node HA. Back up PostgreSQL and the key claim
-together. The chart adds a PodDisruptionBudget, spreads replicas across nodes,
-and uses a zero-unavailable rolling update so a control-plane rollout keeps at
-least one ready Headscale pod.
+The Secret must contain `noise_private.key` and, when the embedded DERP relay is
+enabled, `derp_server_private.key`. Back up PostgreSQL and the keys Secret
+together.
+
+### Surviving control-plane restarts
+
+A Headscale restart briefly interrupts new node enrollment, but established
+WireGuard paths and existing SSH sessions keep working. The embedded DERP relay
+shares the Headscale pod, so a restart drops DERP-relayed connections; use an
+external DERP relay for production (`mesh.derp.embedded=false` plus
+`mesh.derpUrls`) if you need relayed sessions to survive a control-plane
+restart.
+
+Workspace agents keep their tsnet identity on the workspace volume
+(`/var/lib/poddy-mesh/.poddy/tsnet`, or `<workspace>/.poddy/tsnet` without a
+sidecar), so a restarted pod re-enrolls as the same Headscale node instead of
+leaving a dead duplicate. A lost control-plane connection no longer kills live
+sessions immediately: the agent waits `mesh.agentUnhealthyTimeout` (default
+`10m`) before it exits and lets Kubernetes restart it.
 
 ## Create the workspace auth key
 
 ```bash
 kubectl -n poddy-system exec deploy/poddy-headscale -- \
   headscale users create poddy
+USER_ID=$(kubectl -n poddy-system exec deploy/poddy-headscale -- \
+  headscale users list --name poddy -o json | jq -r '.[0].id')
 kubectl -n poddy-system exec deploy/poddy-headscale -- \
-  headscale preauthkeys create --user poddy --reusable --expiration 720h
+  headscale preauthkeys create --user "$USER_ID" --reusable --expiration 720h
 ```
 
 Enable the mesh with that key:
@@ -140,7 +213,7 @@ Enable the mesh with that key:
 helm upgrade poddy ./deploy/helm/poddy -n poddy-system \
   --reuse-values \
   --set mesh.enabled=true \
-  --set mesh.authKey=tskey-auth-...
+  --set mesh.authKey=hskey-auth-...
 ```
 
 By default `poddy-agent` runs in the workspace container. Set
@@ -186,9 +259,11 @@ For automated onboarding without the browser flow, create a short-lived user
 key:
 
 ```bash
+USER_ID=$(kubectl -n poddy-system exec deploy/poddy-headscale -- \
+  headscale users list --name alice -o json | jq -r '.[0].id')
 kubectl -n poddy-system exec deploy/poddy-headscale -- \
-  headscale preauthkeys create --user alice --expiration 24h
-tailscale up --login-server=https://mesh.example.com --authkey=tskey-auth-...
+  headscale preauthkeys create --user "$USER_ID" --expiration 24h
+tailscale up --login-server=https://mesh.example.com --authkey=hskey-auth-...
 ```
 
 Add Dex users under `mesh.dex.users`; each entry needs `email` and either

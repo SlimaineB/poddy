@@ -96,7 +96,7 @@ func TestReconcileAgentsMovesMeshAgentIntoWorkspace(t *testing.T) {
 		envMeshControlURL: "https://mesh.example.com",
 		envMeshAuthKey:    "tskey-auth-test",
 		envMeshCACert:     "ca-cert",
-		envMeshStateDir:   agentStateMountPath + "/tsnet",
+		envMeshStateDir:   workspaceMeshStateDir,
 	} {
 		if got := envValue(pod, ContainerName, name); got != want {
 			t.Fatalf("%s = %q, want %q", name, got, want)

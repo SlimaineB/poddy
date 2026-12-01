@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -804,41 +805,104 @@ func cliRequest[T any](ctx context.Context, settings cliSettings, method, path s
 	if settings.PortalURL == "" {
 		return out, errors.New("portal URL is required; run 'poddy login --portal URL'")
 	}
-	var reader io.Reader
+	var payloadBytes []byte
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
 			return out, err
 		}
-		reader = bytes.NewReader(raw)
+		payloadBytes = raw
 	}
-	req, err := http.NewRequestWithContext(ctx, method, settings.PortalURL+path, reader)
-	if err != nil {
-		return out, err
+	client := &http.Client{Timeout: 30 * time.Second}
+	const maxAttempts = 5
+	var lastErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		var reader io.Reader
+		if payloadBytes != nil {
+			reader = bytes.NewReader(payloadBytes)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, settings.PortalURL+path, reader)
+		if err != nil {
+			return out, err
+		}
+		req.Header.Set("Accept", "application/json")
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if settings.Token != "" {
+			req.Header.Set("Authorization", "Bearer "+settings.Token)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			lastErr = err
+			if !cliRetryableError(err) || attempt == maxAttempts {
+				return out, err
+			}
+			if !waitCLIRetry(ctx, cliRetryDelay(attempt, "")) {
+				return out, err
+			}
+			continue
+		}
+		payload, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		_ = resp.Body.Close()
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			if len(bytes.TrimSpace(payload)) == 0 {
+				return out, nil
+			}
+			if err := json.Unmarshal(payload, &out); err != nil {
+				return out, fmt.Errorf("decode portal response: %w", err)
+			}
+			return out, nil
+		}
+		lastErr = &cliHTTPError{StatusCode: resp.StatusCode, Message: strings.TrimSpace(string(payload))}
+		if !cliRetryableStatus(resp.StatusCode) || attempt == maxAttempts {
+			return out, lastErr
+		}
+		if !waitCLIRetry(ctx, cliRetryDelay(attempt, resp.Header.Get("Retry-After"))) {
+			return out, lastErr
+		}
 	}
-	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+	return out, lastErr
+}
+
+func cliRetryableStatus(code int) bool {
+	switch code {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
 	}
-	if settings.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+settings.Token)
+}
+
+func cliRetryableError(err error) bool {
+	if err == nil {
+		return false
 	}
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
-	if err != nil {
-		return out, err
+	return !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+}
+
+func cliRetryDelay(attempt int, retryAfter string) time.Duration {
+	if value := strings.TrimSpace(retryAfter); value != "" {
+		if seconds, err := strconv.Atoi(value); err == nil && seconds >= 0 && seconds <= 5 {
+			return time.Duration(seconds) * time.Second
+		}
 	}
-	defer resp.Body.Close()
-	payload, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return out, &cliHTTPError{StatusCode: resp.StatusCode, Message: strings.TrimSpace(string(payload))}
+	delay := time.Duration(attempt) * 500 * time.Millisecond
+	if delay > 3*time.Second {
+		delay = 3 * time.Second
 	}
-	if len(bytes.TrimSpace(payload)) == 0 {
-		return out, nil
+	return delay
+}
+
+func waitCLIRetry(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
 	}
-	if err := json.Unmarshal(payload, &out); err != nil {
-		return out, fmt.Errorf("decode portal response: %w", err)
-	}
-	return out, nil
 }
 
 func cliConfigPath() (string, error) {

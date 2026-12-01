@@ -205,28 +205,29 @@ func Run(ctx context.Context, args []string) error {
 		portalURL = cfg.RegionHubURL
 	}
 	manager := &k8s.Manager{
-		Client:              client,
-		Rest:                restConfig,
-		Namespace:           cfg.Namespace,
-		Templates:           catalog,
-		DefaultTemplate:     cfg.DefaultTemplate,
-		DefaultStorageClass: cfg.StorageClass,
-		ImageRegistry:       cfg.ImageRegistry,
-		ImageRegistryMap:    cfg.ImageRegistryMap,
-		ImagePullSecrets:    splitList(cfg.WorkspaceImagePullSecrets),
-		AuthorizedKeys:      keys,
-		SSHKeys:             keyring,
-		SSHCA:               sshCA,
-		SSHRequireAgent:     cfg.SSHRequireAgent && !cfg.RegionMode && !cfg.MeshEnabled,
-		StateConfigMap:      cfg.StateConfigMap,
-		PortalURL:           portalURL,
-		InstanceID:          cfg.InstanceID,
-		Region:              cfg.RegionName,
-		HelperImage:         templates.RewriteImageRegistryWithMap(cfg.BackupHelperImage, cfg.ImageRegistry, cfg.ImageRegistryMap),
-		AgentImage:          cfg.AgentImage,
-		MeshControlURL:      cfg.MeshControlURL,
-		MeshAuthKey:         cfg.MeshAuthKey,
-		MeshCACert:          cfg.MeshCACert,
+		Client:               client,
+		Rest:                 restConfig,
+		Namespace:            cfg.Namespace,
+		Templates:            catalog,
+		DefaultTemplate:      cfg.DefaultTemplate,
+		DefaultStorageClass:  cfg.StorageClass,
+		ImageRegistry:        cfg.ImageRegistry,
+		ImageRegistryMap:     cfg.ImageRegistryMap,
+		ImagePullSecrets:     splitList(cfg.WorkspaceImagePullSecrets),
+		AuthorizedKeys:       keys,
+		SSHKeys:              keyring,
+		SSHCA:                sshCA,
+		SSHRequireAgent:      cfg.SSHRequireAgent && !cfg.RegionMode && !cfg.MeshEnabled,
+		StateConfigMap:       cfg.StateConfigMap,
+		PortalURL:            portalURL,
+		InstanceID:           cfg.InstanceID,
+		Region:               cfg.RegionName,
+		HelperImage:          templates.RewriteImageRegistryWithMap(cfg.BackupHelperImage, cfg.ImageRegistry, cfg.ImageRegistryMap),
+		AgentImage:           cfg.AgentImage,
+		MeshControlURL:       cfg.MeshControlURL,
+		MeshAuthKey:          cfg.MeshAuthKey,
+		MeshCACert:           cfg.MeshCACert,
+		MeshUnhealthyTimeout: cfg.MeshUnhealthyTimeout,
 	}
 	if externalAuth != nil {
 		manager.ExternalAuth = func(ctx context.Context, owner, _ string, _ string, requirements []templates.ExternalAuth) (map[string]string, error) {
@@ -298,7 +299,7 @@ func Run(ctx context.Context, args []string) error {
 	}
 	agentSigner := tunnel.NewTokenSigner(agentKey)
 	agentURL := cfg.AgentURL
-	if agentURL == "" && cfg.AgentAddr != "" {
+	if agentURL == "" && cfg.AgentAddr != "" && !cfg.MeshEnabled {
 		agentURL = localAgentURL(cfg.AgentAddr)
 	}
 	manager.AgentURL = agentURL
@@ -841,17 +842,18 @@ func RunBastion(ctx context.Context, args []string) error {
 	go userkeys.Watch(ctx, userKeyStore, keyring, keys, cfg.SSHAllowUnmappedKeys)
 
 	manager := &k8s.Manager{
-		Client:          client,
-		Rest:            restConfig,
-		Namespace:       cfg.Namespace,
-		AuthorizedKeys:  keys,
-		SSHKeys:         keyring,
-		SSHCA:           sshCA,
-		SSHRequireAgent: cfg.SSHRequireAgent,
-		AgentImage:      cfg.AgentImage,
-		MeshControlURL:  cfg.MeshControlURL,
-		MeshAuthKey:     cfg.MeshAuthKey,
-		MeshCACert:      cfg.MeshCACert,
+		Client:               client,
+		Rest:                 restConfig,
+		Namespace:            cfg.Namespace,
+		AuthorizedKeys:       keys,
+		SSHKeys:              keyring,
+		SSHCA:                sshCA,
+		SSHRequireAgent:      cfg.SSHRequireAgent,
+		AgentImage:           cfg.AgentImage,
+		MeshControlURL:       cfg.MeshControlURL,
+		MeshAuthKey:          cfg.MeshAuthKey,
+		MeshCACert:           cfg.MeshCACert,
+		MeshUnhealthyTimeout: cfg.MeshUnhealthyTimeout,
 	}
 	go watchMeshPods(ctx, manager, nil)
 

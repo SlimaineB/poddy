@@ -17,6 +17,7 @@ IMAGE       ?= $(REGISTRY)/poddy
 IMAGE_TAG   ?= access-$(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 PULL_POLICY ?= IfNotPresent
 CHART       ?= deploy/helm/poddy
+LAB_HA_VALUES ?= deploy/helm/poddy/examples/values-lab-ha.yaml
 VALUES_DIR  ?= /tmp/opencode
 KUBECONFIG  := /tmp/opencode/k3s.yaml
 
@@ -46,7 +47,7 @@ export KUBECONFIG
 
 .PHONY: all build test vet fmt lint security docs image values-hub values-eu values-us \
         deploy deploy-hub deploy-eu deploy-us deploy-regions kubeconfig status clean help \
-        sync-templates check-templates check-helm-render \
+        sync-templates check-templates check-helm-render test-ha-lab \
         local-image local-images k3d-up k3d-load k3d-deploy k3d-down \
         kind-up kind-load kind-deploy kind-down local-up local-deploy local-down \
         ui-test ui-test-install vscode-helper
@@ -176,7 +177,9 @@ values-us: kubeconfig
 deploy-hub: image values-hub
 	$(HELM) --kubeconfig $(KUBECONFIG) upgrade --install $(HUB_RELEASE) $(CHART) \
 		-n $(HUB_NS) -f $(VALUES_DIR)/$(HUB_RELEASE)-values.yaml \
+		-f $(LAB_HA_VALUES) \
 		--set image.tag=$(IMAGE_TAG) --set image.pullPolicy=$(PULL_POLICY) \
+		--set mesh.headscale.replicas=1 \
 		--wait --timeout 10m
 
 # Regions must not reach PostgreSQL: they read access and quota state from the
@@ -186,6 +189,7 @@ deploy-eu: image values-eu
 		-n poddy-eu -f $(VALUES_DIR)/poddy-eu-values.yaml \
 		--set image.tag=$(IMAGE_TAG) --set image.pullPolicy=$(PULL_POLICY) \
 		--set database.url= --set database.existingSecret= \
+		--set-string mesh.authKey="$$(kubectl -n $(HUB_NS) get secret $(HUB_RELEASE)-mesh -o jsonpath='{.data.auth-key}' | base64 -d)" \
 		--wait --timeout 10m
 
 deploy-us: image values-us
@@ -193,9 +197,13 @@ deploy-us: image values-us
 		-n poddy-us -f $(VALUES_DIR)/poddy-us-values.yaml \
 		--set image.tag=$(IMAGE_TAG) --set image.pullPolicy=$(PULL_POLICY) \
 		--set database.url= --set database.existingSecret= \
+		--set-string mesh.authKey="$$(kubectl -n $(HUB_NS) get secret $(HUB_RELEASE)-mesh -o jsonpath='{.data.auth-key}' | base64 -d)" \
 		--wait --timeout 10m
 
 deploy-regions: deploy-hub deploy-eu deploy-us
+
+test-ha-lab: kubeconfig
+	./scripts/test-ha-lab.sh
 
 deploy: deploy-regions
 

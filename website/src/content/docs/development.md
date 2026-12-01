@@ -88,6 +88,13 @@ npm test
 The same suite runs in CI and through `make ui-test` after a one-time
 `make ui-test-install`.
 
+For a live mesh HA check, deploy the lab overlay with two portal replicas and a
+PostgreSQL-backed single-active Headscale, then run `make test-ha-lab`. The
+script opens a mesh SSH session and verifies it survives portal rollouts, portal
+pod loss, a Headscale restart, and a region portal rollout. See the
+[chart README](https://github.com/slimaineb/poddy/blob/main/deploy/helm/poddy/README.md#validation-and-tests)
+for prerequisites.
+
 ## Publishing images
 
 The GitHub Actions publish workflow builds and pushes the portal image,

@@ -284,6 +284,9 @@
         "stateDir": {
           "type": "string"
         },
+        "agentUnhealthyTimeout": {
+          "type": "string"
+        },
         "derpUrls": {
           "type": "array",
           "items": {
@@ -364,12 +367,6 @@
             "annotations": {
               "type": "object"
             },
-            "storage": {
-              "type": "string"
-            },
-            "storageClass": {
-              "type": "string"
-            },
             "resources": {
               "type": "object"
             },
@@ -435,8 +432,8 @@
                 "onlyStartIfAvailable": {
                   "type": "boolean"
                 },
-                "expiry": {
-                  "type": "string"
+                "useExpiryFromToken": {
+                  "type": "boolean"
                 },
                 "scopes": {
                   "type": "array",
@@ -461,86 +458,71 @@
                   "items": {
                     "type": "string"
                   }
-                },
-                "stripEmailDomain": {
-                  "type": "boolean"
                 }
               }
+            },
+            "nodeExpiry": {
+              "type": "string"
             },
             "replicas": {
               "type": "integer",
               "minimum": 1
             },
-            "storageAccessMode": {
-              "enum": [
-                "ReadWriteOnce",
-                "ReadWriteMany",
-                "ReadOnlyMany"
-              ]
-            },
-            "existingClaim": {
-              "type": "string"
+            "keys": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "existingSecret": {
+                  "type": "string"
+                }
+              }
             },
             "database": {
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "type": {
+                "host": {
+                  "type": "string"
+                },
+                "port": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                },
+                "name": {
+                  "type": "string"
+                },
+                "user": {
+                  "type": "string"
+                },
+                "ssl": {
                   "enum": [
-                    "sqlite",
-                    "postgres"
+                    "disable",
+                    "require",
+                    "verify-ca",
+                    "verify-full"
                   ]
                 },
-                "postgres": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "properties": {
-                    "host": {
-                      "type": "string"
-                    },
-                    "port": {
-                      "type": "integer",
-                      "minimum": 1,
-                      "maximum": 65535
-                    },
-                    "name": {
-                      "type": "string"
-                    },
-                    "user": {
-                      "type": "string"
-                    },
-                    "ssl": {
-                      "enum": [
-                        "disable",
-                        "require",
-                        "verify-ca",
-                        "verify-full"
-                      ]
-                    },
-                    "maxOpenConns": {
-                      "type": "integer",
-                      "minimum": 1
-                    },
-                    "maxIdleConns": {
-                      "type": "integer",
-                      "minimum": 0
-                    },
-                    "connMaxIdleTime": {
-                      "type": "string"
-                    },
-                    "connMaxLifetime": {
-                      "type": "string"
-                    },
-                    "existingSecret": {
-                      "type": "string"
-                    },
-                    "passwordKey": {
-                      "type": "string"
-                    },
-                    "password": {
-                      "type": "string"
-                    }
-                  }
+                "maxOpenConns": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "maxIdleConns": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "connMaxIdleTimeSecs": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "existingSecret": {
+                  "type": "string"
+                },
+                "passwordKey": {
+                  "type": "string"
+                },
+                "password": {
+                  "type": "string"
                 }
               }
             }

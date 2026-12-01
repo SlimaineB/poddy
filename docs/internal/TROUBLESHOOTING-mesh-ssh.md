@@ -155,13 +155,12 @@ Persister l'état mesh sur le PVC du workspace, et rendre le nœud workspace non
 
 - Constantes et helpers dans `internal/k8s/podenv.go` :
   - `workspaceVolumeName = "workspace"`
-  - `agentMeshMountPath = "/var/lib/poddy/mesh"`
-  - `findWorkspaceVolume`
+  - `agentMeshMountPath = "/var/lib/poddy-mesh"`
   - `mountAgentMeshState`
-  - `workspaceMountPath`
+  - `workspaceMeshStateDir` / `agentMeshStateDir`
 - Le sidecar `poddy-agent` monte le volume `workspace` à
-  `/var/lib/poddy/mesh`.
-- `PODDY_MESH_STATE_DIR=/var/lib/poddy/mesh/.poddy/tsnet`.
+  `/var/lib/poddy-mesh`.
+- `PODDY_MESH_STATE_DIR=/var/lib/poddy-mesh/.poddy/tsnet`.
 - Pour le mode sans sidecar, `applyMeshEnv` utilise
   `<workspaceMount>/.poddy/tsnet`.
 - `cmd/poddy-agent/main.go` passe `Ephemeral: false`.

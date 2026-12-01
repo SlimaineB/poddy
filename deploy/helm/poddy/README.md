@@ -396,6 +396,20 @@ schema, audit actions, backup, and limitations.
 helm test poddy -n poddy-system
 ```
 
+For a live HA check, deploy the lab overlay with two portal replicas and a
+PostgreSQL-backed single-active Headscale, then run:
+
+```bash
+make PODMAN=docker IMAGE_TAG=<tag> deploy-hub deploy-eu deploy-us
+make test-ha-lab
+```
+
+`test-ha-lab` runs `scripts/test-ha-lab.sh`. It opens a mesh SSH session and
+asserts that it survives a portal rollout, a portal pod kill, a Headscale
+restart, and a region portal rollout; it also checks that new SSH sessions keep
+working during a portal rollout. Set `WORKSPACE=<name>` to reuse a workspace, or
+leave it empty to create and delete a temporary one.
+
 ## SSH host key for HA
 
 ```bash
@@ -433,82 +447,131 @@ resources:
 
 Portal replicas use Kubernetes Leases to find the replica that owns a workspace
 agent or region tunnel, then forward the raw stream over the internal agent port.
-Set `ssh.existingHostKeySecret` so SSH clients see a stable host key across
-replicas.
+When `mesh.enabled=true`, workspace agents use the mesh and ignore the portal
+agent tunnel; the tunnel is only injected for portal-only deployments. Set
+`ssh.existingHostKeySecret` so SSH clients see a stable host key across replicas.
 
-## Headscale HA and PostgreSQL
+## Headscale with PostgreSQL (single active replica)
 
-The managed Headscale control plane defaults to SQLite and one replica. That is
-fine for development, but it is not a production HA configuration: SQLite is
-single-writer and the default `ReadWriteOnce` claim cannot be mounted by two
-pods on different nodes.
+Managed Headscale always uses an external PostgreSQL database and mounts its key
+files from an existing Secret. The chart never deploys PostgreSQL and never
+creates a Headscale PVC or ReadWriteMany volume, so the lab and production use
+the same code path. Point `mesh.headscale.database` at any reachable PostgreSQL
+(RDS, Cloud SQL, or an in-cluster Service in the lab) and set
+`mesh.headscale.keys.existingSecret`.
+
+Headscale 0.29 keeps its node and IP allocation cache in memory. Multiple active
+replicas sharing PostgreSQL allocate duplicate IPs and serve divergent node
+lists, so the chart runs exactly one Headscale pod and rejects
+`mesh.headscale.replicas` values above `1`. PostgreSQL is the HA layer: a
+restarted pod reloads all state. The portal is the component you scale for HA;
+two or more portal replicas keep SSH and terminal/WebSocket sessions available
+during rollouts.
 
 For production, use the complete example in
 [`examples/values-production-ha.yaml`](examples/values-production-ha.yaml). The
-minimum HA settings are:
+minimum production settings are:
 
 ```yaml
 mesh:
   headscale:
-    replicas: 2
-    storageAccessMode: ReadWriteMany
-    storageClass: efs-sc
+    keys:
+      existingSecret: poddy-headscale-keys
     database:
-      type: postgres
-      postgres:
-        host: headscale-db.internal
-        port: 5432
-        name: headscale
-        user: headscale
-        ssl: verify-full
-        existingSecret: poddy-headscale-db
-        passwordKey: password
+      host: headscale-db.internal
+      port: 5432
+      name: headscale
+      user: headscale
+      ssl: verify-full
+      existingSecret: poddy-headscale-db
+      passwordKey: password
   bootstrap:
     enabled: false
   existingSecret: poddy-mesh
 ```
 
-What the chart does for HA:
+What the chart does:
 
-- runs `replicas` Headscale pods behind one Service and Ingress;
-- rolls them with `maxUnavailable: 0` and `maxSurge: 1`;
-- spreads pods across nodes and creates a PodDisruptionBudget with
-  `minAvailable: 1`;
+- runs one Headscale pod behind the Service and Ingress;
+- recreates it on rollout (`Recreate`), because multiple active replicas are not
+  safe;
 - uses the external PostgreSQL database for all Headscale state;
-- keeps the Headscale private keys on the shared claim;
-- reads `/health` for readiness but uses a TCP liveness probe so a database
-  failover does not restart otherwise healthy pods;
-- sizes the PostgreSQL pool with `maxOpenConns`, `maxIdleConns`,
-  `connMaxIdleTime`, and `connMaxLifetime`.
+- mounts the Noise and DERP keys from `keys.existingSecret`; there is no
+  ReadWriteMany volume and no Headscale PVC;
+- reads `/health` for readiness (it pings the database) but uses a TCP liveness
+  probe so a database failover does not restart otherwise healthy pods;
+- sizes the PostgreSQL pool with `maxOpenConns`, `maxIdleConns`, and
+  `connMaxIdleTimeSecs` (seconds).
 
 Production requirements:
 
 1. **PostgreSQL.** Use a managed or HA PostgreSQL 13+ instance with automated
    backups and point-of-recovery tests. Set `ssl: verify-full` when the server
-   certificate can be verified. The chart refuses `replicas > 1` with SQLite.
-2. **Shared keys.** The claim must be `ReadWriteMany` on a storage class that
-   supports multi-node writers (for example EFS, CephFS, or Azure Files). If
-   your storage class cannot do that, create an `existingClaim` backed by RWX
-   storage. A `ReadWriteOnce` local-path volume only works on a single node and
-   is not production HA.
-3. **Stable mesh keys.** Disable `mesh.bootstrap.enabled` for multi-replica
-   Headscale: each replica would otherwise race to create preauth keys. Create
-   the keys once and store them in `mesh.existingSecret`:
+   certificate can be verified. The chart requires PostgreSQL (SQLite is not
+   supported).
+2. **Keys Secret.** Generate the Noise and DERP keys once and store them in a
+   Secret. The Secret must contain `noise_private.key` and
+   `derp_server_private.key`, live in the release namespace, and is not managed
+   by Helm, so create it out-of-band (or with your GitOps secret tooling).
+
+   ```bash
+   # Generate two distinct keys; the DERP key must differ from the Noise key.
+   docker run --rm ghcr.io/juanfont/headscale:v0.29.8 \
+     generate private-key > noise_private.key
+   docker run --rm ghcr.io/juanfont/headscale:v0.29.8 \
+     generate private-key > derp_server_private.key
+
+   kubectl -n poddy-system create secret generic poddy-headscale-keys \
+     --from-file=noise_private.key \
+     --from-file=derp_server_private.key
+   ```
+
+   Keep these files out of version control. The chart mounts the Secret at
+   `/etc/headscale-keys` read-only.
+
+   **Migrating from the old SQLite/PVC chart.** This chart no longer supports
+   SQLite, a Headscale PVC, or ReadWriteMany storage. Copy the existing keys off
+   the old claim instead of generating new ones, otherwise every node identity
+   is invalidated:
+
+   ```bash
+   kubectl -n poddy-system exec deploy/poddy-headscale -- \
+     cat /var/lib/headscale/noise_private.key > noise_private.key
+   kubectl -n poddy-system exec deploy/poddy-headscale -- \
+     cat /var/lib/headscale/derp_server_private.key > derp_server_private.key
+   kubectl -n poddy-system create secret generic poddy-headscale-keys \
+     --from-file=noise_private.key \
+     --from-file=derp_server_private.key
+   ```
+
+   The chart does not convert SQLite data to PostgreSQL. Plan a maintenance
+   window and re-enroll nodes, or migrate the database with your own tooling.
+   Do not run two Headscale replicas to avoid the maintenance window; that
+   corrupts IP allocation.
+3. **Stable mesh keys.** The bootstrap sidecar elects a leader through a
+   Kubernetes Lease and is safe and idempotent. For production you can still
+   create the keys once and disable `mesh.bootstrap.enabled`, then store them in
+   `mesh.existingSecret`:
 
    ```bash
    kubectl -n poddy-system exec deploy/poddy-headscale -- headscale users create poddy
+   USER_ID=$(kubectl -n poddy-system exec deploy/poddy-headscale -- \
+     headscale users list --name poddy -o json | jq -r '.[0].id')
    kubectl -n poddy-system exec deploy/poddy-headscale -- \
-     headscale preauthkeys create --user poddy --reusable --expiration 720h
+     headscale preauthkeys create --user "$USER_ID" --reusable --expiration 720h
    kubectl -n poddy-system create secret generic poddy-mesh \
-     --from-literal=auth-key='tskey-auth-...' \
-     --from-literal=client-auth-key='tskey-auth-...'
+     --from-literal=auth-key='hskey-auth-...' \
+     --from-literal=client-auth-key='hskey-auth-...'
    ```
 
 4. **DERP.** Headscale requires at least one DERP entry. With
    `mesh.derp.embedded=true` the chart runs the embedded DERP relay; expose its
-   STUN UDP port through the Service or a LoadBalancer. If you disable the
-   embedded relay, set `mesh.derpUrls` to one or more reachable DERP map URLs.
-   The chart fails rendering if both are empty.
+   STUN UDP port through the Service or a LoadBalancer. The embedded relay runs
+   in the Headscale pod, so a Headscale restart also drops every DERP-relayed
+   session. For production, prefer an external DERP map and set
+   `mesh.derp.embedded=false`. If you disable the embedded relay, set
+   `mesh.derpUrls` to one or more reachable DERP map URLs. The chart fails
+   rendering if both are empty.
 
    To validate the mesh quickly with Tailscale's public DERP relays, start with
    [`examples/values-public-derp.yaml`](examples/values-public-derp.yaml):
@@ -527,8 +590,15 @@ Production requirements:
    TCP 443 and UDP 3478 when mesh is enabled; keep that egress open for the
    public relays.
 
-5. **Backups.** Back up the PostgreSQL database and the RWX claim together.
-   The claim contains the Headscale Noise key, private key, and DERP key.
+5. **Backups.** Back up the PostgreSQL database and the keys Secret together.
+   The keys are the Noise key and, when the embedded DERP relay is enabled, the
+   DERP key. Losing them invalidates every node identity.
+
+Workspace agents keep their tsnet identity on the workspace volume, so a
+restarted pod re-enrolls as the same Headscale node. A lost control-plane
+connection no longer kills live SSH immediately: the agent waits
+`mesh.agentUnhealthyTimeout` (default `10m`) before exiting. Raise it above the
+longest Headscale restart you expect.
 
 Do not scale Headscale and the per-pod bootstrap sidecar together; the chart
 blocks that combination. For a fully managed control plane, disable the in-chart
@@ -640,6 +710,13 @@ The portal writes the RBAC document to the ConfigMap at runtime. `helm upgrade` 
 helm upgrade poddy oci://ghcr.io/slimaineb/charts/poddy \
   -n poddy-system --version 0.1.10 -f values.yaml
 ```
+
+This chart runs Headscale `v0.29.8`. Existing installs on an older Headscale
+must be upgraded through the intermediate Headscale releases with the database
+migrations they ship; back up the Headscale database and keys Secret first. For
+an empty install (no registered nodes), the simplest path is to create a fresh
+PostgreSQL database and keys Secret and let the bootstrap sidecar recreate the
+mesh keys.
 
 ## Uninstalling
 

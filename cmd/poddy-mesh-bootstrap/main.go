@@ -15,6 +15,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -25,6 +26,8 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/leaderelection"
+	"k8s.io/client-go/tools/leaderelection/resourcelock"
 	"k8s.io/client-go/tools/remotecommand"
 )
 
@@ -42,17 +45,102 @@ func main() {
 		}
 		return
 	}
-	if err := bootstrap(); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := runWithLeaderElection(ctx); err != nil {
 		log.Print(err)
 		os.Exit(1)
 	}
-	// This container runs as a sidecar in the Headscale Deployment. A
-	// Deployment restarts containers that exit, even successfully, so stay
-	// alive after the keys are ready and exit cleanly on SIGTERM.
-	log.Print("bootstrap complete; sidecar idle")
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	<-ctx.Done()
+}
+
+// runWithLeaderElection makes the bootstrap sidecar safe to run in every
+// Headscale replica. Only the elected leader creates preauth keys, so two
+// replicas starting together cannot race and overwrite each other's keys.
+func runWithLeaderElection(ctx context.Context) error {
+	namespace, err := resolveNamespace()
+	if err != nil {
+		return err
+	}
+	config, err := rest.InClusterConfig()
+	if err != nil {
+		return fmt.Errorf("in-cluster config: %w", err)
+	}
+	client, err := kubernetes.NewForConfig(config)
+	if err != nil {
+		return fmt.Errorf("kubernetes client: %w", err)
+	}
+	identity := strings.TrimSpace(os.Getenv("PODDY_HEADSCALE_POD"))
+	if identity == "" {
+		identity, err = os.Hostname()
+		if err != nil {
+			return fmt.Errorf("determine bootstrap identity: %w", err)
+		}
+	}
+	lock := &resourcelock.LeaseLock{
+		LeaseMeta: metav1.ObjectMeta{
+			Name:      envDefault("PODDY_MESH_BOOTSTRAP_LOCK", "poddy-mesh-bootstrap"),
+			Namespace: namespace,
+		},
+		Client: client.CoordinationV1(),
+		LockConfig: resourcelock.ResourceLockConfig{
+			Identity: identity,
+		},
+	}
+	elector, err := leaderelection.NewLeaderElector(leaderelection.LeaderElectionConfig{
+		Lock:            lock,
+		ReleaseOnCancel: true,
+		LeaseDuration:   15 * time.Second,
+		RenewDeadline:   10 * time.Second,
+		RetryPeriod:     2 * time.Second,
+		Callbacks: leaderelection.LeaderCallbacks{
+			OnStartedLeading: func(ctx context.Context) {
+				log.Printf("bootstrap leader: %s", identity)
+				for {
+					if err := bootstrap(); err != nil {
+						log.Printf("bootstrap: %v (retrying)", err)
+					} else {
+						log.Print("bootstrap complete; leader idle")
+						<-ctx.Done()
+						return
+					}
+					select {
+					case <-ctx.Done():
+						return
+					case <-time.After(5 * time.Second):
+					}
+				}
+			},
+			OnStoppedLeading: func() {
+				log.Printf("bootstrap leader lost: %s", identity)
+			},
+			OnNewLeader: func(current string) {
+				if current != identity {
+					log.Printf("bootstrap leader is %s", current)
+				}
+			},
+		},
+	})
+	if err != nil {
+		return err
+	}
+	elector.Run(ctx)
+	return nil
+}
+
+func resolveNamespace() (string, error) {
+	namespace := strings.TrimSpace(os.Getenv("PODDY_NAMESPACE"))
+	if namespace != "" {
+		return namespace, nil
+	}
+	data, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
+	if err != nil {
+		return "", fmt.Errorf("PODDY_NAMESPACE is required: %w", err)
+	}
+	namespace = strings.TrimSpace(string(data))
+	if namespace == "" {
+		return "", errors.New("PODDY_NAMESPACE is required")
+	}
+	return namespace, nil
 }
 
 func waitForKeyFiles() error {
@@ -75,13 +163,9 @@ func waitForKeyFiles() error {
 }
 
 func bootstrap() error {
-	namespace := strings.TrimSpace(os.Getenv("PODDY_NAMESPACE"))
-	if namespace == "" {
-		data, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
-		if err != nil {
-			return fmt.Errorf("PODDY_NAMESPACE is required: %w", err)
-		}
-		namespace = strings.TrimSpace(string(data))
+	namespace, err := resolveNamespace()
+	if err != nil {
+		return err
 	}
 	secretName := strings.TrimSpace(os.Getenv("PODDY_MESH_SECRET_NAME"))
 	if secretName == "" {
@@ -130,14 +214,18 @@ func bootstrap() error {
 	if _, err := execHeadscale(ctx, client, config, namespace, pod.Name, headscaleContainer, headscaleConfig, "users", "create", headscaleUser); err != nil {
 		log.Printf("ensure Headscale user %q: %v", headscaleUser, err)
 	}
+	userID, err := resolveUserID(ctx, client, config, namespace, pod.Name, headscaleContainer, headscaleConfig, headscaleUser)
+	if err != nil {
+		return err
+	}
 	if authKey == "" {
-		authKey, err = createPreauthKey(ctx, client, config, namespace, pod.Name, headscaleContainer, headscaleConfig, headscaleUser, expiration, false)
+		authKey, err = createPreauthKey(ctx, client, config, namespace, pod.Name, headscaleContainer, headscaleConfig, userID, expiration, false)
 		if err != nil {
 			return fmt.Errorf("create workspace preauth key: %w", err)
 		}
 	}
 	if clientKey == "" {
-		clientKey, err = createPreauthKey(ctx, client, config, namespace, pod.Name, headscaleContainer, headscaleConfig, headscaleUser, expiration, true)
+		clientKey, err = createPreauthKey(ctx, client, config, namespace, pod.Name, headscaleContainer, headscaleConfig, userID, expiration, true)
 		if err != nil {
 			return fmt.Errorf("create desktop preauth key: %w", err)
 		}
@@ -220,8 +308,32 @@ func podReady(pod *corev1.Pod, container string) bool {
 	return false
 }
 
-func createPreauthKey(ctx context.Context, client kubernetes.Interface, config *rest.Config, namespace, podName, container, headscaleConfig, user, expiration string, ephemeral bool) (string, error) {
-	args := []string{"preauthkeys", "create", "--user", user, "--reusable", "--expiration", expiration, "-o", "json"}
+func resolveUserID(ctx context.Context, client kubernetes.Interface, config *rest.Config, namespace, podName, container, headscaleConfig, user string) (string, error) {
+	out, err := execHeadscale(ctx, client, config, namespace, podName, container, headscaleConfig, "users", "list", "--name", user, "-o", "json")
+	if err != nil {
+		return "", fmt.Errorf("list Headscale user %q: %w", user, err)
+	}
+	var users []struct {
+		ID json.RawMessage `json:"id"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out), &users); err != nil {
+		return "", fmt.Errorf("parse Headscale users: %w (output %q)", err, strings.TrimSpace(string(out)))
+	}
+	for _, candidate := range users {
+		id := strings.Trim(strings.TrimSpace(string(candidate.ID)), `"`)
+		if id == "" {
+			continue
+		}
+		if _, err := strconv.ParseUint(id, 10, 64); err != nil {
+			return "", fmt.Errorf("parse Headscale user ID %q: %w", id, err)
+		}
+		return id, nil
+	}
+	return "", fmt.Errorf("Headscale user %q not found after creation", user)
+}
+
+func createPreauthKey(ctx context.Context, client kubernetes.Interface, config *rest.Config, namespace, podName, container, headscaleConfig, userID, expiration string, ephemeral bool) (string, error) {
+	args := []string{"preauthkeys", "create", "--user", userID, "--reusable", "--expiration", expiration, "-o", "json"}
 	if ephemeral {
 		args = append(args, "--ephemeral")
 	}

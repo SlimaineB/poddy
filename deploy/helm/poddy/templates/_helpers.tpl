@@ -104,8 +104,8 @@ Secret where the portal stores encrypted per-user external auth tokens.
 Secret holding the optional PostgreSQL password for managed Headscale.
 */}}
 {{- define "poddy.headscaleDBSecretName" -}}
-{{- if .Values.mesh.headscale.database.postgres.existingSecret -}}
-{{- .Values.mesh.headscale.database.postgres.existingSecret -}}
+{{- if .Values.mesh.headscale.database.existingSecret -}}
+{{- .Values.mesh.headscale.database.existingSecret -}}
 {{- else -}}
 {{- printf "%s-headscale-db" (include "poddy.fullname" .) -}}
 {{- end -}}

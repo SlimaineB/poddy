@@ -88,7 +88,7 @@ func runMesh(ctx context.Context, health *agentHealth, workspace, controlURL, au
 		AuthKey:    authKey,
 		Hostname:   mesh.WorkspaceHostname(workspace),
 		StateDir:   stateDir,
-		Ephemeral:  true,
+		Ephemeral:  false,
 		RandomPort: true,
 		CACert:     caCert,
 	})
@@ -169,12 +169,12 @@ func monitorMesh(ctx context.Context, node *mesh.Node, health *agentHealth, unhe
 func meshUnhealthyTimeout() time.Duration {
 	raw := strings.TrimSpace(os.Getenv("PODDY_MESH_UNHEALTHY_TIMEOUT"))
 	if raw == "" {
-		return time.Minute
+		return 10 * time.Minute
 	}
 	value, err := time.ParseDuration(raw)
 	if err != nil || value < 0 {
-		log.Printf("invalid PODDY_MESH_UNHEALTHY_TIMEOUT %q; using 1m", safe(raw))
-		return time.Minute
+		log.Printf("invalid PODDY_MESH_UNHEALTHY_TIMEOUT %q; using 10m", safe(raw))
+		return 10 * time.Minute
 	}
 	return value
 }

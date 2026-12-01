@@ -21,8 +21,8 @@ func (m *Manager) applyAgentEnv(ctx context.Context, pod *corev1.Pod, workspace,
 	}
 	removeMeshEnv(container)
 	removeMeshProbes(container)
-	useWSS := m.AgentURL != "" && m.AgentToken != nil
 	useMesh := strings.TrimSpace(m.MeshAuthKey) != ""
+	useWSS := !useMesh && m.AgentURL != "" && m.AgentToken != nil
 	if !useWSS && !useMesh {
 		removeEnv(container, envAgentSidecar)
 		removeAgentEnv(pod)
@@ -63,7 +63,7 @@ func (m *Manager) applyAgentEnv(ctx context.Context, pod *corev1.Pod, workspace,
 		}
 		mountAgentTokenState(pod, container)
 		if useMesh {
-			applyMeshEnv(container, m.MeshControlURL, m.MeshAuthKey, m.MeshCACert)
+			applyMeshEnv(container, m.MeshControlURL, m.MeshAuthKey, m.MeshCACert, workspaceMeshStateDirFor(container), m.meshUnhealthyTimeout())
 			applyMeshProbes(container)
 		}
 		return nil
@@ -86,7 +86,10 @@ func (m *Manager) applyAgentEnv(ctx context.Context, pod *corev1.Pod, workspace,
 			return err
 		}
 	}
-	upsertAgentSidecar(pod, m.agentSidecarImage(), m.AgentURL, workspace, secretName, m.MeshControlURL, m.MeshAuthKey, m.MeshCACert)
+	upsertAgentSidecar(pod, m.agentSidecarImage(), m.AgentURL, workspace, secretName, m.MeshControlURL, m.MeshAuthKey, m.MeshCACert, m.meshUnhealthyTimeout())
+	if useMesh {
+		mountAgentMeshState(pod)
+	}
 	return nil
 }
 
@@ -95,17 +98,24 @@ func removeMeshEnv(container *corev1.Container) {
 	removeEnv(container, envMeshAuthKey)
 	removeEnv(container, envMeshStateDir)
 	removeEnv(container, envMeshCACert)
+	removeEnv(container, envMeshUnhealthyTimeout)
 }
 
-func applyMeshEnv(container *corev1.Container, controlURL, authKey, caCert string) {
+func applyMeshEnv(container *corev1.Container, controlURL, authKey, caCert, stateDir, unhealthyTimeout string) {
 	if container == nil || strings.TrimSpace(authKey) == "" {
 		return
 	}
 	setEnv(container, envMeshControlURL, strings.TrimSpace(controlURL))
 	setEnv(container, envMeshAuthKey, strings.TrimSpace(authKey))
-	setEnv(container, envMeshStateDir, agentStateMountPath+"/tsnet")
+	if stateDir == "" {
+		stateDir = workspaceMeshStateDir
+	}
+	setEnv(container, envMeshStateDir, stateDir)
 	if ca := strings.TrimSpace(caCert); ca != "" {
 		setEnv(container, envMeshCACert, ca)
+	}
+	if t := strings.TrimSpace(unhealthyTimeout); t != "" {
+		setEnv(container, envMeshUnhealthyTimeout, t)
 	}
 }
 
@@ -165,14 +175,27 @@ func (m *Manager) agentSidecarImage() string {
 	return templates.RewriteImageRegistryWithMap(m.AgentImage, m.ImageRegistry, m.ImageRegistryMap)
 }
 
+func (m *Manager) meshUnhealthyTimeout() string {
+	if m.MeshUnhealthyTimeout <= 0 {
+		return ""
+	}
+	return m.MeshUnhealthyTimeout.String()
+}
+
 const (
 	agentStateVolumeName = "poddy-agent-state"
 	agentStateMountPath  = "/var/lib/poddy"
 	agentTokenFile       = agentStateMountPath + "/agent-token"
+
+	workspaceVolumeName   = "workspace"
+	agentMeshMountPath    = "/var/lib/poddy-mesh"
+	agentMeshStateSubdir  = ".poddy/tsnet"
+	workspaceMeshStateDir = WorkspacePath + "/" + agentMeshStateSubdir
+	agentMeshStateDir     = agentMeshMountPath + "/" + agentMeshStateSubdir
 )
 
-func upsertAgentSidecar(pod *corev1.Pod, image, agentURL, workspace, secretName, meshControlURL, meshAuthKey, meshCACert string) {
-	container := agentSidecar(image, agentURL, workspace, secretName, meshControlURL, meshAuthKey, meshCACert)
+func upsertAgentSidecar(pod *corev1.Pod, image, agentURL, workspace, secretName, meshControlURL, meshAuthKey, meshCACert, meshUnhealthyTimeout string) {
+	container := agentSidecar(image, agentURL, workspace, secretName, meshControlURL, meshAuthKey, meshCACert, meshUnhealthyTimeout)
 	mountAgentTokenState(pod, &container)
 	if secretName != "" {
 		mountAgentTokenSecret(pod, &container, workspace)
@@ -184,6 +207,49 @@ func upsertAgentSidecar(pod *corev1.Pod, image, agentURL, workspace, secretName,
 		}
 	}
 	pod.Spec.Containers = append(pod.Spec.Containers, container)
+}
+
+// workspaceMeshStateDirFor returns the tsnet state directory for an agent that
+// runs inside the workspace container, following the workspace volume wherever
+// the template mounts it.
+func workspaceMeshStateDirFor(container *corev1.Container) string {
+	if container != nil {
+		for _, mount := range container.VolumeMounts {
+			if mount.Name == workspaceVolumeName && mount.MountPath != "" {
+				return mount.MountPath + "/" + agentMeshStateSubdir
+			}
+		}
+	}
+	return workspaceMeshStateDir
+}
+
+// mountAgentMeshState keeps the workspace tsnet identity on the workspace
+// volume so a restarted pod re-enrolls as the same Headscale node instead of
+// leaving a dead duplicate behind.
+func mountAgentMeshState(pod *corev1.Pod) {
+	container := containerByName(pod, AgentContainerName)
+	if container == nil {
+		return
+	}
+	hasWorkspaceVolume := false
+	for i := range pod.Spec.Volumes {
+		if pod.Spec.Volumes[i].Name == workspaceVolumeName {
+			hasWorkspaceVolume = true
+			break
+		}
+	}
+	if !hasWorkspaceVolume {
+		return
+	}
+	for _, mount := range container.VolumeMounts {
+		if mount.Name == workspaceVolumeName && mount.MountPath == agentMeshMountPath {
+			return
+		}
+	}
+	container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
+		Name:      workspaceVolumeName,
+		MountPath: agentMeshMountPath,
+	})
 }
 
 // mountAgentTokenState gives the agent a writable emptyDir so a token renewed
@@ -284,11 +350,11 @@ func removeAgentTokenSecretMountFromContainer(container *corev1.Container) {
 	container.VolumeMounts = kept
 }
 
-func agentSidecar(image, agentURL, workspace, secretName, meshControlURL, meshAuthKey, meshCACert string) corev1.Container {
+func agentSidecar(image, agentURL, workspace, secretName, meshControlURL, meshAuthKey, meshCACert, meshUnhealthyTimeout string) corev1.Container {
 	env := []corev1.EnvVar{
 		{Name: envWorkspaceName, Value: workspace},
 	}
-	if agentURL != "" {
+	if agentURL != "" && strings.TrimSpace(meshAuthKey) == "" {
 		env = append(env,
 			corev1.EnvVar{Name: envAgentURL, Value: agentURL},
 			corev1.EnvVar{Name: envAgentTokenFile, Value: agentTokenFile},
@@ -302,8 +368,11 @@ func agentSidecar(image, agentURL, workspace, secretName, meshControlURL, meshAu
 		env = append(env,
 			corev1.EnvVar{Name: envMeshControlURL, Value: strings.TrimSpace(meshControlURL)},
 			corev1.EnvVar{Name: envMeshAuthKey, Value: strings.TrimSpace(meshAuthKey)},
-			corev1.EnvVar{Name: envMeshStateDir, Value: agentStateMountPath + "/tsnet"},
+			corev1.EnvVar{Name: envMeshStateDir, Value: agentMeshStateDir},
 		)
+		if t := strings.TrimSpace(meshUnhealthyTimeout); t != "" {
+			env = append(env, corev1.EnvVar{Name: envMeshUnhealthyTimeout, Value: t})
+		}
 		if ca := strings.TrimSpace(meshCACert); ca != "" {
 			env = append(env, corev1.EnvVar{Name: envMeshCACert, Value: ca})
 		}

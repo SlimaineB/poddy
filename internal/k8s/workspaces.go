@@ -55,21 +55,22 @@ const (
 	annotationEnvironmentEnv  = "poddy.io/environment-env"
 	annotationApps            = "poddy.io/apps"
 
-	envPortalURL        = "PODDY_PORTAL_URL"
-	envWorkspaceName    = "PODDY_WORKSPACE_NAME"
-	envWorkspaceToken   = "PODDY_WORKSPACE_TOKEN" // #nosec G101 -- Environment variable name, not a credential.
-	envExternalAuthIDs  = "PODDY_EXTERNAL_AUTH_IDS"
-	envGitAskpass       = "GIT_ASKPASS"
-	envGitPrompt        = "GIT_TERMINAL_PROMPT"
-	envAgentURL         = "PODDY_AGENT_URL"
-	envAgentToken       = "PODDY_AGENT_TOKEN" // #nosec G101 -- Environment variable name, not a credential.
-	envAgentTokenFile   = "PODDY_AGENT_TOKEN_FILE"
-	envAgentRefreshFile = "PODDY_AGENT_REFRESH_FILE"
-	envAgentSidecar     = "PODDY_AGENT_SIDECAR"
-	envMeshControlURL   = "PODDY_MESH_CONTROL_URL"
-	envMeshAuthKey      = "PODDY_MESH_AUTH_KEY" // #nosec G101 -- Environment variable name, not a credential.
-	envMeshStateDir     = "PODDY_MESH_STATE_DIR"
-	envMeshCACert       = "PODDY_MESH_CA_CERT"
+	envPortalURL            = "PODDY_PORTAL_URL"
+	envWorkspaceName        = "PODDY_WORKSPACE_NAME"
+	envWorkspaceToken       = "PODDY_WORKSPACE_TOKEN" // #nosec G101 -- Environment variable name, not a credential.
+	envExternalAuthIDs      = "PODDY_EXTERNAL_AUTH_IDS"
+	envGitAskpass           = "GIT_ASKPASS"
+	envGitPrompt            = "GIT_TERMINAL_PROMPT"
+	envAgentURL             = "PODDY_AGENT_URL"
+	envAgentToken           = "PODDY_AGENT_TOKEN" // #nosec G101 -- Environment variable name, not a credential.
+	envAgentTokenFile       = "PODDY_AGENT_TOKEN_FILE"
+	envAgentRefreshFile     = "PODDY_AGENT_REFRESH_FILE"
+	envAgentSidecar         = "PODDY_AGENT_SIDECAR"
+	envMeshControlURL       = "PODDY_MESH_CONTROL_URL"
+	envMeshAuthKey          = "PODDY_MESH_AUTH_KEY" // #nosec G101 -- Environment variable name, not a credential.
+	envMeshStateDir         = "PODDY_MESH_STATE_DIR"
+	envMeshCACert           = "PODDY_MESH_CA_CERT"
+	envMeshUnhealthyTimeout = "PODDY_MESH_UNHEALTHY_TIMEOUT"
 )
 
 var (
@@ -137,35 +138,36 @@ type ExternalAuthFunc func(ctx context.Context, owner, workspace, portalURL stri
 type WorkspaceTokenFunc func(workspace, owner string) (string, error)
 
 type Manager struct {
-	Client              kubernetes.Interface
-	Rest                *rest.Config
-	Namespace           string
-	Templates           *templates.Catalog
-	DefaultTemplate     string
-	DefaultStorageClass string
-	ImageRegistry       string
-	ImageRegistryMap    map[string]string
-	ImagePullSecrets    []string
-	AuthorizedKeys      []string
-	SSHKeys             sshkeys.Keyring
-	SSHCA               *sshca.CA
-	SSHRequireAgent     bool
-	StateConfigMap      string
-	InstanceID          string
-	PortalURL           string
-	Region              string
-	HelperImage         string
-	ExternalAuth        ExternalAuthFunc
-	ExternalAuthToken   WorkspaceTokenFunc
-	Environment         EnvironmentFunc
-	Dotfiles            DotfilesFunc
-	AgentURL            string
-	AgentImage          string
-	AgentToken          WorkspaceTokenFunc
-	AgentTokenTTL       time.Duration
-	MeshControlURL      string
-	MeshAuthKey         string
-	MeshCACert          string
+	Client               kubernetes.Interface
+	Rest                 *rest.Config
+	Namespace            string
+	Templates            *templates.Catalog
+	DefaultTemplate      string
+	DefaultStorageClass  string
+	ImageRegistry        string
+	ImageRegistryMap     map[string]string
+	ImagePullSecrets     []string
+	AuthorizedKeys       []string
+	SSHKeys              sshkeys.Keyring
+	SSHCA                *sshca.CA
+	SSHRequireAgent      bool
+	StateConfigMap       string
+	InstanceID           string
+	PortalURL            string
+	Region               string
+	HelperImage          string
+	ExternalAuth         ExternalAuthFunc
+	ExternalAuthToken    WorkspaceTokenFunc
+	Environment          EnvironmentFunc
+	Dotfiles             DotfilesFunc
+	AgentURL             string
+	AgentImage           string
+	AgentToken           WorkspaceTokenFunc
+	AgentTokenTTL        time.Duration
+	MeshControlURL       string
+	MeshAuthKey          string
+	MeshCACert           string
+	MeshUnhealthyTimeout time.Duration
 
 	stateOnce sync.Once
 	state     *StateStore
@@ -575,13 +577,16 @@ func (m *Manager) resolveCreate(req CreateRequest) (resolvedCreate, error) {
 	if !hasContainer(pod, ContainerName) {
 		return resolvedCreate{}, fmt.Errorf("template %q must define a container named %q", templateName, ContainerName)
 	}
-	if m.AgentImage != "" && (m.AgentURL != "" || m.MeshAuthKey != "") {
+	meshAgent := strings.TrimSpace(m.MeshAuthKey) != ""
+	wssAgent := !meshAgent && m.AgentURL != "" && m.AgentToken != nil
+	if m.AgentImage != "" && (wssAgent || meshAgent) {
 		secretName := ""
-		if m.AgentURL != "" && m.AgentToken != nil {
+		if wssAgent {
 			secretName = AgentTokenSecretName(req.Name)
 		}
-		if m.AgentURL == "" || m.AgentToken != nil {
-			upsertAgentSidecar(pod, m.agentSidecarImage(), m.AgentURL, req.Name, secretName, m.MeshControlURL, m.MeshAuthKey, m.MeshCACert)
+		upsertAgentSidecar(pod, m.agentSidecarImage(), m.AgentURL, req.Name, secretName, m.MeshControlURL, m.MeshAuthKey, m.MeshCACert, m.meshUnhealthyTimeout())
+		if meshAgent {
+			mountAgentMeshState(pod)
 		}
 	}
 	return resolvedCreate{

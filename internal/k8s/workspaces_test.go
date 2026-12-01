@@ -229,22 +229,26 @@ func TestCreateUsesMeshAgentSidecarWithoutToken(t *testing.T) {
 	if got := envValue(pod, AgentContainerName, envMeshAuthKey); got != m.MeshAuthKey {
 		t.Fatalf("mesh auth key = %q", got)
 	}
-	if got := envValue(pod, AgentContainerName, envMeshStateDir); got != agentStateMountPath+"/tsnet" {
+	if got := envValue(pod, AgentContainerName, envMeshStateDir); got != agentMeshStateDir {
 		t.Fatalf("mesh state dir = %q", got)
 	}
+	mountedMeshState := false
 	for _, mount := range agent.VolumeMounts {
-		if mount.MountPath == "/var/lib/poddy/mesh" {
-			t.Fatalf("agent mesh state must not persist on the workspace volume: %+v", agent.VolumeMounts)
+		if mount.Name == workspaceVolumeName && mount.MountPath == agentMeshMountPath {
+			mountedMeshState = true
 		}
 	}
-	stateVolumeOK := false
+	if !mountedMeshState {
+		t.Fatalf("agent mesh state must persist on the workspace volume: %+v", agent.VolumeMounts)
+	}
+	workspaceVolumeOK := false
 	for _, volume := range pod.Spec.Volumes {
-		if volume.Name == agentStateVolumeName && volume.EmptyDir != nil {
-			stateVolumeOK = true
+		if volume.Name == workspaceVolumeName {
+			workspaceVolumeOK = true
 		}
 	}
-	if !stateVolumeOK {
-		t.Fatalf("agent mesh state needs a fresh emptyDir: %+v", pod.Spec.Volumes)
+	if !workspaceVolumeOK {
+		t.Fatalf("workspace volume missing: %+v", pod.Spec.Volumes)
 	}
 	if got := envValue(pod, AgentContainerName, envAgentToken); got != "" {
 		t.Fatalf("agent token should not be set: %q", got)
@@ -256,6 +260,58 @@ func TestCreateUsesMeshAgentSidecarWithoutToken(t *testing.T) {
 	}
 	if agent.SecurityContext == nil || agent.SecurityContext.RunAsUser == nil || *agent.SecurityContext.RunAsUser != 1000 {
 		t.Fatalf("mesh agent must run as the workspace UID: %+v", agent.SecurityContext)
+	}
+}
+
+func TestCreateMeshTakesPrecedenceOverAgentTunnel(t *testing.T) {
+	m := newTestManager()
+	m.AgentImage = "ghcr.io/slimaineb/poddy:test"
+	m.AgentURL = "http://127.0.0.1:8091"
+	m.AgentToken = func(_, _ string) (string, error) { return "token", nil }
+	m.MeshControlURL = "https://mesh.example.com"
+	m.MeshAuthKey = "tskey-auth-test"
+	ctx := context.Background()
+
+	if _, err := m.Create(ctx, CreateRequest{Name: "app"}); err != nil {
+		t.Fatal(err)
+	}
+	pod, err := m.Get(ctx, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := envValue(pod, AgentContainerName, envAgentURL); got != "" {
+		t.Fatalf("agent tunnel URL must be empty when mesh is enabled: %q", got)
+	}
+	if got := envValue(pod, AgentContainerName, envMeshAuthKey); got != m.MeshAuthKey {
+		t.Fatalf("mesh auth key = %q", got)
+	}
+	for _, volume := range pod.Spec.Volumes {
+		if volume.Name == agentTokenVolumeName {
+			t.Fatalf("agent token volume must not be mounted when mesh is enabled")
+		}
+	}
+}
+
+func TestCreateInWorkspaceMeshTakesPrecedenceOverAgentTunnel(t *testing.T) {
+	m := newTestManager()
+	m.AgentURL = "http://127.0.0.1:8091"
+	m.AgentToken = func(_, _ string) (string, error) { return "token", nil }
+	m.MeshControlURL = "https://mesh.example.com"
+	m.MeshAuthKey = "tskey-auth-test"
+	ctx := context.Background()
+
+	if _, err := m.Create(ctx, CreateRequest{Name: "app"}); err != nil {
+		t.Fatal(err)
+	}
+	pod, err := m.Get(ctx, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := envValue(pod, ContainerName, envAgentURL); got != "" {
+		t.Fatalf("agent tunnel URL must be empty when mesh is enabled: %q", got)
+	}
+	if got := envValue(pod, ContainerName, envMeshAuthKey); got != m.MeshAuthKey {
+		t.Fatalf("mesh auth key = %q", got)
 	}
 }
 
@@ -285,7 +341,7 @@ func TestCreateUsesInWorkspaceMeshAgent(t *testing.T) {
 		envMeshControlURL: m.MeshControlURL,
 		envMeshAuthKey:    m.MeshAuthKey,
 		envMeshCACert:     m.MeshCACert,
-		envMeshStateDir:   agentStateMountPath + "/tsnet",
+		envMeshStateDir:   workspaceMeshStateDir,
 	}
 	for name, want := range wantEnv {
 		if got := envValue(pod, ContainerName, name); got != want {
@@ -309,6 +365,33 @@ func TestCreateUsesInWorkspaceMeshAgent(t *testing.T) {
 	}
 	if !mounted {
 		t.Fatalf("workspace agent state volume not mounted: %+v", workspace.VolumeMounts)
+	}
+}
+
+func TestCreateInjectsMeshUnhealthyTimeout(t *testing.T) {
+	for _, sidecar := range []bool{false, true} {
+		m := newTestManager()
+		m.MeshControlURL = "https://mesh.example.com"
+		m.MeshAuthKey = "tskey-auth-test"
+		m.MeshUnhealthyTimeout = 15 * time.Minute
+		if sidecar {
+			m.AgentImage = "ghcr.io/slimaineb/poddy:test"
+		}
+		ctx := context.Background()
+		if _, err := m.Create(ctx, CreateRequest{Name: "app"}); err != nil {
+			t.Fatal(err)
+		}
+		pod, err := m.Get(ctx, "app")
+		if err != nil {
+			t.Fatal(err)
+		}
+		container := ContainerName
+		if sidecar {
+			container = AgentContainerName
+		}
+		if got := envValue(pod, container, envMeshUnhealthyTimeout); got != "15m0s" {
+			t.Fatalf("sidecar=%v mesh unhealthy timeout = %q, want 15m0s", sidecar, got)
+		}
 	}
 }
 
@@ -1361,7 +1444,7 @@ func TestRefreshAgentTokens(t *testing.T) {
 }
 
 func TestAgentSidecarHasMeshHealthProbes(t *testing.T) {
-	agent := agentSidecar("image", "", "app", "", "https://mesh.example.com", "tskey-auth-test", "")
+	agent := agentSidecar("image", "", "app", "", "https://mesh.example.com", "tskey-auth-test", "", "")
 	if len(agent.Ports) != 1 || agent.Ports[0].Name != "health" || agent.Ports[0].ContainerPort != 8081 {
 		t.Fatalf("health port = %+v", agent.Ports)
 	}

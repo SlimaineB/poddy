@@ -440,12 +440,20 @@ mesh:
   caKey: ca.crt
   # Writable tsnet state directory inside the portal pod.
   stateDir: /var/lib/poddy/tsnet
+  # How long a workspace mesh agent tolerates a lost control-plane connection
+  # before it stops and lets Kubernetes restart it. Keep this well above a
+  # normal Headscale restart so brief control-plane gaps do not kill live SSH
+  # sessions. Set to 0 to disable the watchdog entirely.
+  agentUnhealthyTimeout: 10m
   # Optional external DERP map URLs. Empty by default so an air-gapped install
   # never calls Tailscale's public DERP service. To validate quickly with
   # Tailscale's public relays, set mesh.derp.embedded=false and use:
   #   derpUrls:
   #     - https://controlplane.tailscale.com/derpmap/default
   # Switch back to the embedded relay by restoring embedded=true and derpUrls=[].
+  # For production HA, add an external DERP relay here and set
+  # mesh.derp.embedded=false: the embedded relay shares the Headscale pod, so a
+  # Headscale restart also drops every DERP-relayed session.
   derpUrls: []
   # Self-hosted DERP. When mesh.headscale.enabled=true the Headscale embedded
   # DERP server is used and public DERP maps stay disabled.
@@ -466,7 +474,7 @@ mesh:
   # Headscale-only install.
   headscale:
     enabled: false
-    image: ghcr.io/juanfont/headscale:v0.23.0
+    image: ghcr.io/juanfont/headscale:v0.29.8
     imagePullPolicy: IfNotPresent
     # Public hostname served through the ingress, e.g. mesh.example.com.
     # Defaults to mesh.<ingress.hosts[0].host>.
@@ -476,40 +484,41 @@ mesh:
     ingressClassName: ""
     tlsSecret: ""
     annotations: {}
-    # Number of Headscale replicas. Keep this at 1 for SQLite. More than one
-    # requires a PostgreSQL database and a ReadWriteMany volume (or an existing
-    # ReadWriteMany claim) for the shared Headscale private keys.
+    # Headscale 0.29 keeps an in-memory node/IP cache and is not safe as
+    # multiple active replicas sharing PostgreSQL (replicas allocate duplicate
+    # IPs and diverge). Keep this at 1; durability comes from PostgreSQL and
+    # the data plane survives control-plane restarts. The chart rejects >1.
     replicas: 1
-    storage: 1Gi
-    storageClass: ""
-    storageAccessMode: ReadWriteOnce
-    # Use an existing ReadWriteMany PVC for Headscale private keys when running
-    # more than one replica. The claim must contain the private.key,
-    # noise_private.key and derp_server_private.key files.
-    existingClaim: ""
-    # Database used by the managed Headscale control plane. SQLite is fine for
-    # a single replica. Production multi-replica installs should use an
-    # external PostgreSQL database with backups and a stable Secret.
+    # Headscale key files are always mounted from an existing Secret. It must
+    # contain noise_private.key and derp_server_private.key (generate them once
+    # with `headscale generate private-key`). The Secret is not managed by Helm.
+    keys:
+      existingSecret: ""
+    # Managed Headscale always uses an external PostgreSQL. The chart never
+    # deploys PostgreSQL: use RDS/Cloud SQL in production, or point this at an
+    # in-cluster PostgreSQL Service in the lab.
     database:
-      type: sqlite
-      postgres:
-        host: ""
-        port: 5432
-        name: headscale
-        user: headscale
-        ssl: require
-        # Connection pool for Headscale. Size maxOpenConns for the number of
-        # Headscale replicas and the PostgreSQL connection budget.
-        maxOpenConns: 20
-        maxIdleConns: 10
-        connMaxIdleTime: 5m
-        connMaxLifetime: 30m
-        # Prefer an existing Secret. When set, password is ignored.
-        existingSecret: ""
-        passwordKey: password
-        password: ""
+      host: ""
+      port: 5432
+      name: headscale
+      user: headscale
+      ssl: require
+      # Connection pool for Headscale. Size maxOpenConns for the number of
+      # Headscale replicas and the PostgreSQL connection budget.
+      maxOpenConns: 20
+      maxIdleConns: 10
+      connMaxIdleTimeSecs: 3600
+      # Prefer an existing Secret. When set, password is ignored.
+      existingSecret: ""
+      passwordKey: password
+      password: ""
     resources: {}
     extraEnv: []
+    # Default key expiry for non-tagged nodes, applying to every registration
+    # method (auth keys, CLI, web, OIDC). Tagged nodes never expire. Set to "0"
+    # so workspace and desktop agents never expire unexpectedly; human OIDC
+    # users can opt into token expiry with mesh.headscale.oidc.useExpiryFromToken.
+    nodeExpiry: "0"
     service:
       type: ""
       httpNodePort: 0
@@ -524,7 +533,8 @@ mesh:
       existingSecret: ""
       clientSecretKey: client-secret
       onlyStartIfAvailable: true
-      expiry: 180d
+      # Use the expiry from the OIDC token instead of mesh.headscale.nodeExpiry.
+      useExpiryFromToken: false
       scopes:
         - openid
         - profile
@@ -533,7 +543,6 @@ mesh:
       allowedDomains: []
       allowedGroups: []
       allowedUsers: []
-      stripEmailDomain: false
     # Empty means clients keep their local resolver. In an air-gapped network,
     # set this to the internal DNS servers reachable by user devices.
     nameservers: []

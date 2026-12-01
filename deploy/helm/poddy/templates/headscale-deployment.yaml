@@ -7,17 +7,9 @@ metadata:
   labels:
     {{- include "poddy.labels" . | nindent 4 }}
 spec:
-  replicas: {{ .Values.mesh.headscale.replicas }}
-  {{- if gt (int .Values.mesh.headscale.replicas) 1 }}
-  strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxUnavailable: 0
-      maxSurge: 1
-  {{- else }}
+  replicas: 1
   strategy:
     type: Recreate
-  {{- end }}
   selector:
     matchLabels:
       {{- include "poddy.selectorLabels" . | nindent 6 }}
@@ -38,26 +30,6 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- if gt (int .Values.mesh.headscale.replicas) 1 }}
-      affinity:
-        podAntiAffinity:
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 100
-              podAffinityTerm:
-                topologyKey: kubernetes.io/hostname
-                labelSelector:
-                  matchLabels:
-                    {{- include "poddy.selectorLabels" . | nindent 20 }}
-                    poddy.io/component: headscale
-      topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              {{- include "poddy.selectorLabels" . | nindent 14 }}
-              poddy.io/component: headscale
-      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -69,14 +41,12 @@ spec:
           imagePullPolicy: {{ .Values.mesh.headscale.imagePullPolicy }}
           args:
             - serve
-          {{- if eq .Values.mesh.headscale.database.type "postgres" }}
           env:
             - name: HEADSCALE_DATABASE_POSTGRES_PASS
               valueFrom:
                 secretKeyRef:
                   name: {{ include "poddy.headscaleDBSecretName" . }}
-                  key: {{ .Values.mesh.headscale.database.postgres.passwordKey }}
-          {{- end }}
+                  key: {{ .Values.mesh.headscale.database.passwordKey }}
           ports:
             - name: http
               containerPort: 8080
@@ -114,6 +84,9 @@ spec:
               readOnly: true
             - name: data
               mountPath: /var/lib/headscale
+            - name: keys
+              mountPath: /etc/headscale-keys
+              readOnly: true
             {{- if or .Values.mesh.headscale.oidc.enabled .Values.mesh.dex.enabled }}
             - name: oidc
               mountPath: /etc/headscale-oidc
@@ -163,8 +136,11 @@ spec:
           configMap:
             name: {{ include "poddy.fullname" . }}-headscale
         - name: data
-          persistentVolumeClaim:
-            claimName: {{ .Values.mesh.headscale.existingClaim | default (printf "%s-headscale" (include "poddy.fullname" .)) }}
+          emptyDir: {}
+        - name: keys
+          secret:
+            secretName: {{ required "mesh.headscale.keys.existingSecret is required when managed Headscale is enabled" .Values.mesh.headscale.keys.existingSecret }}
+            defaultMode: 0440
         {{- if or .Values.mesh.headscale.oidc.enabled .Values.mesh.dex.enabled }}
         - name: oidc
           secret:

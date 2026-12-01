@@ -10,23 +10,26 @@
 {{- fail "mesh.headscale.host (or mesh.headscale.serverUrl, or ingress.hosts[0].host) is required when managed Headscale is enabled" }}
 {{- end }}
 {{- if $headscale }}
-{{- if not (has .Values.mesh.headscale.database.type (list "sqlite" "postgres")) }}
-{{- fail "mesh.headscale.database.type must be sqlite or postgres" }}
+{{- if gt (int .Values.mesh.headscale.replicas) 1 }}
+{{- fail "mesh.headscale.replicas must be 1: Headscale 0.29 keeps an in-memory node/IP cache and is not safe as multiple active replicas sharing PostgreSQL. Run one Headscale replica with an external PostgreSQL; the mesh data plane and agent watchdog keep existing connections alive during control-plane restarts." }}
 {{- end }}
-{{- if and (gt (int .Values.mesh.headscale.replicas) 1) (ne .Values.mesh.headscale.database.type "postgres") }}
-{{- fail "mesh.headscale.replicas > 1 requires mesh.headscale.database.type=postgres" }}
+{{- if not .Values.mesh.headscale.keys.existingSecret }}
+{{- fail "mesh.headscale.keys.existingSecret is required when managed Headscale is enabled" }}
 {{- end }}
-{{- if and (gt (int .Values.mesh.headscale.replicas) 1) (not .Values.mesh.headscale.existingClaim) (ne .Values.mesh.headscale.storageAccessMode "ReadWriteMany") }}
-{{- fail "mesh.headscale.replicas > 1 requires a ReadWriteMany storageAccessMode or an existingClaim" }}
+{{- if not .Values.mesh.headscale.database.host }}
+{{- fail "mesh.headscale.database.host is required when managed Headscale is enabled" }}
 {{- end }}
-{{- if and (gt (int .Values.mesh.headscale.replicas) 1) $bootstrap }}
-{{- fail "mesh.headscale.replicas > 1 is incompatible with the per-pod mesh bootstrap sidecar; set mesh.bootstrap.enabled=false and provide mesh keys" }}
+{{- if not .Values.mesh.headscale.database.name }}
+{{- fail "mesh.headscale.database.name is required when managed Headscale is enabled" }}
+{{- end }}
+{{- if not .Values.mesh.headscale.database.user }}
+{{- fail "mesh.headscale.database.user is required when managed Headscale is enabled" }}
+{{- end }}
+{{- if and (not .Values.mesh.headscale.database.existingSecret) (not .Values.mesh.headscale.database.password) }}
+{{- fail "mesh.headscale.database.password or existingSecret is required" }}
 {{- end }}
 {{- if and (not .Values.mesh.derp.embedded) (not .Values.mesh.derpUrls) }}
 {{- fail "mesh.derpUrls must contain at least one DERP URL when mesh.derp.embedded=false; Headscale requires a non-empty DERP map" }}
-{{- end }}
-{{- if and (eq .Values.mesh.headscale.database.type "postgres") (not .Values.mesh.headscale.database.postgres.existingSecret) (not .Values.mesh.headscale.database.postgres.password) }}
-{{- fail "mesh.headscale.database.postgres.password or existingSecret is required for PostgreSQL" }}
 {{- end }}
 {{- end }}
 {{- if and $headscale .Values.mesh.derp.embedded (eq .Values.mesh.headscale.service.type "NodePort") (ne (int .Values.mesh.derp.stunPort) (int .Values.mesh.derp.service.stunNodePort)) }}
@@ -129,6 +132,9 @@ spec:
         {{- if .Values.regions }}
         checksum/regions: {{ include (print $.Template.BasePath "/secret-regions.yaml") . | sha256sum }}
         {{- end }}
+        {{- if .Values.mesh.enabled }}
+        checksum/mesh: {{ include (print $.Template.BasePath "/secret-mesh.yaml") . | sha256sum }}
+        {{- end }}
         {{- if .Values.regionManager.enabled }}
         checksum/region-key: {{ include (print $.Template.BasePath "/secret-region-key.yaml") . | sha256sum }}
         {{- end }}
@@ -200,11 +206,11 @@ spec:
             {{- if and .Values.ssh.enabled (not .Values.regionManager.enabled) (not .Values.mesh.enabled) }}
             - -ssh-addr={{ .Values.ssh.addr }}
             - -ssh-host-key=/etc/poddy/ssh/{{ .Values.ssh.hostKeySecretKey }}
-            {{- if and .Values.ssh.agent.enabled }}
-            - -agent-addr=:{{ .Values.ssh.agent.port }}
-            {{- end }}
             {{- else }}
             - -ssh-addr=
+            {{- end }}
+            {{- if or .Values.ssh.enabled .Values.mesh.enabled }}
+            - -agent-addr=:{{ .Values.ssh.agent.port }}
             {{- end }}
             - -ssh-enabled={{ .Values.ssh.enabled }}
             {{- if .Values.ssh.enabled }}
@@ -533,7 +539,7 @@ spec:
             - name: PODDY_AGENT_IMAGE
               value: {{ include "poddy.agentImage" . | quote }}
             {{- end }}
-            {{- if and .Values.ssh.enabled .Values.ssh.agent.enabled }}
+            {{- if or .Values.ssh.enabled .Values.mesh.enabled }}
             - name: PODDY_AGENT_KEY
               valueFrom:
                 secretKeyRef:
@@ -549,6 +555,8 @@ spec:
               value: {{ default (include "poddy.meshControlURL" .) .Values.mesh.loginUrl | quote }}
             - name: PODDY_MESH_STATE_DIR
               value: {{ .Values.mesh.stateDir | quote }}
+            - name: PODDY_MESH_UNHEALTHY_TIMEOUT
+              value: {{ .Values.mesh.agentUnhealthyTimeout | default "10m" | quote }}
             {{- if include "poddy.meshBootstrapEnabled" . }}
             - name: PODDY_MESH_AUTH_KEY_FILE
               value: /var/run/poddy-mesh/auth-key

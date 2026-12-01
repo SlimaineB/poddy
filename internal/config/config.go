@@ -106,6 +106,7 @@ type Config struct {
 	MeshStateDir          string
 	MeshHostname          string
 	MeshLoginURL          string
+	MeshUnhealthyTimeout  time.Duration
 
 	VSCodeExtensionID          string
 	VSCodeExtensionVersion     string
@@ -221,6 +222,7 @@ func Load(args []string) (Config, error) {
 		MeshStateDir:          env("PODDY_MESH_STATE_DIR", "/var/lib/poddy/tsnet"),
 		MeshHostname:          strings.TrimSpace(os.Getenv("PODDY_MESH_HOSTNAME")),
 		MeshLoginURL:          strings.TrimRight(strings.TrimSpace(os.Getenv("PODDY_MESH_LOGIN_URL")), "/"),
+		MeshUnhealthyTimeout:  envDuration("PODDY_MESH_UNHEALTHY_TIMEOUT", 10*time.Minute),
 
 		VSCodeExtensionID:          env("PODDY_VSCODE_EXTENSION_ID", ext.ID),
 		VSCodeExtensionVersion:     env("PODDY_VSCODE_EXTENSION_VERSION", ext.Version),
@@ -328,6 +330,7 @@ func Load(args []string) (Config, error) {
 	fs.StringVar(&cfg.MeshStateDir, "mesh-state-dir", cfg.MeshStateDir, "writable directory for mesh state")
 	fs.StringVar(&cfg.MeshHostname, "mesh-hostname", cfg.MeshHostname, "mesh hostname for the portal node (defaults to the pod name)")
 	fs.StringVar(&cfg.MeshLoginURL, "mesh-login-url", cfg.MeshLoginURL, "public mesh login server shown to users")
+	fs.DurationVar(&cfg.MeshUnhealthyTimeout, "mesh-unhealthy-timeout", cfg.MeshUnhealthyTimeout, "how long a workspace mesh agent tolerates a lost control-plane connection before exiting")
 	fs.StringVar(&cfg.VSCodeExtensionID, "vscode-extension-id", cfg.VSCodeExtensionID, "VS Code extension identifier shown in the portal")
 	fs.StringVar(&cfg.VSCodeExtensionVersion, "vscode-extension-version", cfg.VSCodeExtensionVersion, "VS Code extension version shown in the portal")
 	fs.StringVar(&cfg.VSCodeExtensionReleaseURL, "vscode-extension-release-url", cfg.VSCodeExtensionReleaseURL, "VS Code extension release page")
