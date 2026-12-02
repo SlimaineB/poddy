@@ -1,6 +1,9 @@
 # Scaling et HA des régions — notes de travail
 
-État : propositions, rien n'est implémenté ici.
+État : les briques HA et multi-région décrites ici sont implémentées. Voir
+`RUNBOOK-ha-multi-region-kind.md` pour le lab kind et
+`website/src/content/docs/regions.md` pour la documentation publique. Les
+sections « options » gardent l'historique des décisions.
 Périmètre : (1) tunnels multi-région, (2) mise à l'échelle du control plane.
 Le build multi-arch CI et la licence sont hors scope.
 
@@ -8,13 +11,22 @@ Le build multi-arch CI et la licence sont hors scope.
 
 - **Une seule base et un seul portail**, dans la région primaire.
 - **Chaque région est indépendante** : son region manager possède l'API
-  Kubernetes, les pods, les PVC et le bastion SSH, et ouvre un WSS sortant vers
-  le primaire.
+  Kubernetes, les pods et les PVC, et ouvre un WSS sortant vers le primaire.
+  SSH est terminé par le hub et tunnelisé vers la région.
 - Le portail garde les utilisateurs, le RBAC, les templates et l'audit.
 - La région peut appeler l'API interne du portail (accès, quotas). C'est le
   sens région → portail, pas le trafic utilisateur.
 
-Le **seul** point qui empêche la HA du portail : pour le terminal, les IDE et
+> **Mise à jour 2026-12-01** : ce point est résolu. Chaque replica hub publie
+> dans un Lease Kubernetes l'adresse du pod qui possède le tunnel région. Une
+> requête qui arrive sur un autre replica est forwardée en flux brut vers le
+> propriétaire via `/api/internal/dial` (HMAC court). Aucun sticky routing,
+> aucun gateway séparé n'est nécessaire. Le hub peut donc tourner à N replicas
+> avec des régions. L'edge régional optionnel sort aussi le data-plane du hub.
+>
+> Le paragraphe ci-dessous garde le raisonnement d'origine.
+
+Le **seul** point qui empêchait la HA du portail : pour le terminal, les IDE et
 les ports, le portail doit joindre la région (portail → région). Un WSS sortant
 atterrit sur un pod précis. Deux réponses simples, sans overlay dédié :
 
@@ -117,8 +129,12 @@ Ce qui change en same-region :
 Chaque region manager ouvre un WSS sortant vers le hub. La session vit dans le
 process d'**un** pod hub (`internal/region/hub.go`, `internal/tunnel`). Les
 autres replicas ne savent pas router vers cette région, d'où la consigne
-actuelle « hub à 1 replica ou sticky routing ». Un ingress L7 classique ne
+historique « hub à 1 replica ou sticky routing ». Un ingress L7 classique ne
 permet pas de cibler le pod qui possède le tunnel.
+
+> **Résolu** : les replicas publient un Lease par région (`poddy-tun-region-*`)
+> et forwardent vers le pod propriétaire via `/api/internal/dial`. La consigne
+> « hub à 1 replica » n'est plus valable.
 
 ### Option A — court terme : assumer le hub mono-replica
 
@@ -220,7 +236,7 @@ Constats :
 | P0 | Throttle présence dans PG | faible | moins d'écritures, correct en HA |
 | P1 | Informers pour la liste | moyen | scale horizontal réel |
 | P2 | Sharding de `poddy-state` | moyen | dépasse la limite 1 MiB |
-| P3 | Tunnel gateway dédié | moyen | hub HA avec régions |
+| P3 | Tunnel gateway dédié | moyen | non retenu : forwarding via Lease + edge régional |
 
 ## 4. Architecture retenue
 
@@ -244,15 +260,24 @@ région, aucun composant à opérer en plus, et pas de peering/VPN.
 
 ## 5. Décisions ouvertes
 
-- [ ] Option A, B ou C pour les régions ?
+- [x] Option A, B ou C pour les régions ? Retenu : Leases + forwarding, puis
+      edge régional pour le data-plane. Pas de gateway séparé ni d'overlay.
 - [ ] Informers : Pods seulement, ou aussi `poddy-state` / volumes ?
 - [ ] Sharding `poddy-state` : par owner (isolation) ou par hash (équilibrage) ?
 - [ ] Faut-il un endpoint SSE ou l'ETag suffit-il ?
-- [ ] Le tunnel gateway doit-il être un composant du chart `poddy` ou un chart
-      séparé ?
+- [x] Le tunnel gateway doit-il être un composant du chart `poddy` ou un chart
+      séparé ? Non : le forwarding inter-replicas et l'edge régional suffisent.
 
 > **Validation multi-région sans peering (2026-11-24)** : testé avec deux
 > clusters kind isolés (`poddy-hub` + `poddy-eu`), sans VPC peering ni transit
 > gateway. Le region manager ouvre un WSS sortant vers le hub, le hub crée un
 > workspace `region=eu`, et le SSH fonctionne via le tunnel région du portail.
 > Le desktop suit l’`edgeUrl` régional quand il est annoncé.
+
+> **Validation HA + edge (2026-12-01)** : lab kind mono-cluster avec hub
+> `replicaCount: 3`, région `eu`, PostgreSQL de démo et edge régional.
+> Validé : tunnel WSS région → hub, requêtes région servies par n'importe quel
+> replica via Lease + `/api/internal/dial`, desktop SSH cross-replica, redirection
+> `307` vers l'edge avec cookie `poddy_edge_*`, payload desktop avec
+> `connectApi`/`connectTicket`, et reprise après suppression d'un pod hub.
+> Procédure : `RUNBOOK-ha-multi-region-kind.md`.

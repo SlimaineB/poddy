@@ -70,6 +70,14 @@ External-auth tokens are created by the central portal and sent with remote
 creates; starting a stopped remote workspace refreshes them through an
 internal region-authenticated endpoint.
 
+A region can advertise a public `edgeUrl`. In that case the hub redirects
+browser IDE, terminal, port, and desktop requests with a `307` and a
+workspace-scoped signed ticket. The edge verifies the ticket locally, promotes
+it to an HttpOnly `poddy_edge_*` cookie for normal HTTP requests, and talks to
+the workspace without sending bytes back through the hub. Regions without
+`edgeUrl` keep the tunnel fallback, so the hub remains the only required public
+control-plane endpoint.
+
 ## Components
 
 | Component | Responsibility | Where it runs |
@@ -275,10 +283,20 @@ The portal scales horizontally:
   for the workspace agents and region tunnels they own; a replica that receives
   a session for another replica forwards the raw stream over `/api/internal/dial`
   on the internal agent port.
-- **Host key** is shared across replicas via `ssh.existingHostKeySecret` or the
-  generated Secret. SSH rejects new connections immediately on shutdown and
-  drains existing sessions for `ssh.drainTimeout`.
-- **PDBs** are created automatically when `replicaCount` is above one.
+- **Stable keys** must be shared by every replica: OIDC session key, desktop
+  ticket key (`desktop.existingSecret`), SSH host key
+  (`ssh.existingHostKeySecret`), SSH CA (`ssh.ca.existingSecret`), and the agent
+  HMAC key Secret created by the chart. SSH rejects new connections immediately
+  on shutdown and drains existing sessions for `ssh.drainTimeout`.
+- **Regions** scale the same way. Each region manager replica opens its own
+  outbound tunnel; the hub routes a request to a live tunnel owner and other hub
+  replicas forward to that owner through the Lease. No regional load balancer or
+  sticky ingress is required for the control plane.
+- **PDBs** are created automatically when `replicaCount` is above one, and a
+  hostname topology spread is added when none is configured.
+- **PostgreSQL** is not made highly available by the chart. Use a managed
+  database or an operator with backups and failover; hub replicas only provide
+  application HA.
 - **Local mode** runs the portal and SSH in one process, which is convenient for
   development.
 

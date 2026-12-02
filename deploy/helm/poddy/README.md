@@ -405,6 +405,17 @@ ssh:
 replicaCount: 3
 ```
 
+Every hub replica must also share the desktop ticket key and, when regions are
+used, the SSH CA:
+
+```yaml
+desktop:
+  existingSecret: poddy-desktop   # key: desktop-secret
+ssh:
+  ca:
+    existingSecret: poddy-ssh-ca   # key: ssh-ca-key
+```
+
 ## Scaling the portal
 
 The portal serves HTTP, WebSocket, the agent broker, and SSH from the same
@@ -426,7 +437,10 @@ resources:
 
 Portal replicas use Kubernetes Leases to find the replica that owns a workspace
 agent or region tunnel, then forward the raw stream over the internal agent port.
-Set `ssh.existingHostKeySecret` so SSH clients see a stable host key across replicas.
+Set `ssh.existingHostKeySecret` so SSH clients see a stable host key across
+replicas, `desktop.existingSecret` for stable desktop tickets, and
+`ssh.ca.existingSecret` when region workspaces must trust hub-issued SSH
+certificates. PostgreSQL HA is not provided by the chart.
 
 ## Multi-region
 
@@ -434,9 +448,12 @@ Use one central hub and one `regionManager.enabled=true` release per region. The
 region manager opens an outbound WebSocket tunnel to `regionManager.hubUrl`, so
 the hub does not need inbound access or VPN peering to the region cluster. The
 hub owns auth/RBAC/templates/external auth and routes workspace HTTP/WebSocket
-traffic through that tunnel. See the main
-[multi-region documentation](https://slimaineb.github.io/poddy/regions/) for the Secret format and
-network requirements.
+traffic through that tunnel. Set `regions[].edgeUrl` to send browser IDE,
+terminal, port, and desktop data-plane traffic directly to a regional edge with
+a `307` redirect and a short-lived signed ticket; the tunnel remains the
+control-plane and fallback path. See the main
+[multi-region documentation](https://slimaineb.github.io/poddy/regions/) for the Secret format,
+network requirements, HA details, and the local kind lab.
 
 ## RBAC
 

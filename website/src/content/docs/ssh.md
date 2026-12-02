@@ -165,9 +165,10 @@ With `regions` (or `regionsExistingSecret`) configured, the hub portal reaches
 region workspaces through the **outbound** region tunnel: it opens
 `tcp:<workspace>:22`, and the region manager port-forwards to the pod. No
 regional SSH Service, load balancer, peering, or inbound firewall rule is
-required, and `sshHost`/`sshPort` stay pointed at the hub for every workspace.
-A portal replica that does not own the region tunnel looks up the owner in a
-Kubernetes Lease and forwards the raw stream to that replica.
+required, and the global `ssh.publicHost`/`ssh.publicPort` stay pointed at the
+hub for every workspace. Region `sshHost`/`sshPort` entries are legacy and
+ignored. A portal replica that does not own the region tunnel looks up the
+owner in a Kubernetes Lease and forwards the raw stream to that replica.
 
 Requirements and limits:
 

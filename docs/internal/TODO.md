@@ -21,7 +21,8 @@ Idées notées pour plus tard.
 - [x] Gérer RBAC, état des workspaces, audit et suppressions à travers les clusters.
 - [x] Prévoir le routage terminal/VS Code/SSH vers le bon bastion.
 - [x] Documenter le comportement en cas de cluster indisponible (dégradation partielle, pas de failover automatique).
-- [x] Valider 2 clusters kind isolés sans peering (hub + eu) : tunnel WSS région → hub, workspace `region=eu`, SSH desktop et terminal via le tunnel région. Voir `RUNBOOK-multi-region-kind.md`.
+- [x] Valider 2 clusters kind isolés sans peering (hub + eu) : tunnel WSS région → hub, workspace `region=eu`, SSH desktop et terminal via le tunnel région. Voir `RUNBOOK-ha-multi-region-kind.md`.
+- [x] Valider le hub HA (`replicaCount: 3`) avec une région et l'edge régional sur kind : Leases, forwarding cross-replica, tickets desktop stables, redirection edge. Voir `RUNBOOK-ha-multi-region-kind.md`.
 
 ## Authentification
 

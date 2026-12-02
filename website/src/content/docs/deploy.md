@@ -261,7 +261,7 @@ poddy is designed for small and medium engineering teams, not as a multi-tenant 
 - **Kubernetes API**: every workspace list/create/stop/start is an API call. Large numbers of workspaces or frequent polling from many users increase API load.
 - **ConfigMap size**: `poddy-rbac` and `poddy-users` are mirrors of PostgreSQL and stay well under the 1 MiB per-ConfigMap limit. PostgreSQL holds the authoritative records. Workspace specs live in StatefulSets, not ConfigMaps.
 - **SSH connections**: each SSH session opens a multiplexed stream to the workspace agent or region tunnel. When `ssh.requireAgent=false`, the portal falls back to a Kubernetes port-forward for hub workspaces. Size `resources` for concurrent SSH sessions.
-- **HA**: portal replicas are stateless except for the OIDC session key, the external-auth/share encryption key, and tunnel ownership. Use stable Secrets when scaling above one replica. When `replicaCount` is above one and `topologySpreadConstraints` is empty, the chart adds a `kubernetes.io/hostname` spread with `ScheduleAnyway`. The portal PDB is created automatically. Tunnel owners publish Kubernetes Leases and other replicas forward sessions to them, so no sticky routing is required.
+- **HA**: portal replicas are stateless except for signed keys (OIDC session, desktop tickets, external-auth/share encryption), the SSH host key and CA, and tunnel ownership. Use stable Secrets when scaling above one replica. When `replicaCount` is above one and `topologySpreadConstraints` is empty, the chart adds a `kubernetes.io/hostname` spread with `ScheduleAnyway`. The portal PDB is created automatically. Tunnel owners publish Kubernetes Leases and other replicas forward sessions to them, so no sticky routing is required.
 
 For more than roughly 1,000 concurrent users or 1,000+ workspaces, shard by team using one release/namespace per team, or add API caching and pagination. PostgreSQL is the source of truth for RBAC, OIDC users, external auth tokens, share links, workspace access, quotas, environment variables, and dotfiles; it is also a metadata mirror and audit read path for workspaces and templates. Kubernetes remains the runtime source of truth for workspaces and templates.
 
@@ -283,9 +283,9 @@ For more than roughly 1,000 concurrent users or 1,000+ workspaces, shard by team
 | Dotfiles settings | PostgreSQL `dotfiles` | yes |
 | OIDC sessions | Signed cookie | yes when every replica uses the same `PODDY_OIDC_SESSION_KEY` |
 | Desktop tickets | Signed ticket | yes when every replica uses the same stable key |
-| Region tunnels | Hub process memory | no; keep the hub at one replica or use sticky routing |
+| Workspace and region tunnels | Hub process memory plus Kubernetes Lease `poddy-tun-*` | yes; the owner replica serves locally, other replicas forward raw streams via `/api/internal/dial` |
 
-Set `replicaCount` above one only with the session key and a stable external-auth/share encryption key in Secrets. The portal PodDisruptionBudget is created automatically above one replica, and portal replicas need a shared SSH host key. See [PostgreSQL metadata and audit](postgres-schema.md) for the tables and their retention.
+Set `replicaCount` above one only with stable Secrets: OIDC session key, external-auth/share encryption key, desktop ticket key (`desktop.existingSecret`), SSH host key (`ssh.existingHostKeySecret`), and SSH CA (`ssh.ca.existingSecret`). The chart creates the portal PodDisruptionBudget and a topology spread automatically above one replica, and the agent Secret is shared by all replicas. See [PostgreSQL metadata and audit](postgres-schema.md) for the tables and their retention.
 
 ### Kubernetes client rate limits
 
@@ -299,7 +299,7 @@ at the same time; a high QPS with a low burst still throttles short spikes.
 
 ### Replicas and namespaces
 
-- **Portal replicas**: Set `replicaCount > 1` for HTTP/API load. Workspace stop/start/restart/delete operations use Kubernetes Lease locks, so replicas do not overwrite each other's state. Use a stable OIDC session key when OIDC is enabled, and set `desktop.secret` (or `externalAuth.key`) for stable desktop IDE tickets. On graceful shutdown the portal fails readiness, rejects new requests for `portal.shutdownDrainDelay`, then closes the HTTP listener. SSH rejects new connections immediately, drains existing sessions for `ssh.drainTimeout`, and closes after `ssh.drainDelay`; keep `portal.terminationGracePeriodSeconds` above both. Portal replicas forward SSH and region API streams to the replica that owns the tunnel, so no sticky routing is required.
+- **Portal replicas**: Set `replicaCount > 1` for HTTP/API load. Workspace stop/start/restart/delete operations use Kubernetes Lease locks, so replicas do not overwrite each other's state. Use a stable OIDC session key when OIDC is enabled, a stable `desktop.existingSecret` for desktop IDE tickets, and a shared `ssh.ca.existingSecret`/`ssh.existingHostKeySecret` for SSH. On graceful shutdown the portal fails readiness, rejects new requests for `portal.shutdownDrainDelay`, then closes the HTTP listener. SSH rejects new connections immediately, drains existing sessions for `ssh.drainTimeout`, and closes after `ssh.drainDelay`; keep `portal.terminationGracePeriodSeconds` above both. Portal replicas forward SSH and region API streams to the replica that owns the tunnel, so no sticky routing is required.
 - **PDBs**: The portal PDB is created automatically when `replicaCount` is above one. Opt out with `podDisruptionBudget.enabled=false`. `minAvailable` must leave room for at least one healthy replica during drains.
 - **Audit access**: grant `rbac.auditors` to security operators who need the read-only **Audit** page. Audit reads use PostgreSQL; region managers proxy audit reads through the hub.
 - **DNS overrides**: set `hostAliases` to add `/etc/hosts` entries to the portal pods, for example when OIDC or a database hostname is not resolvable through cluster DNS.
@@ -313,11 +313,12 @@ StatefulSets, PVCs, legacy stopped-state ConfigMap migration, terminal/desktop
 IDE proxying, and the outbound region tunnel.
 
 See [Regions](regions.md) for the full step-by-step checklist to add, verify,
-rotate, and remove a region.
+rotate, and remove a region, plus a local kind lab for HA and the regional edge.
 
 ```text
 Browser ──► central hub ── signed identity ──► region tunnel (eu) ──► region manager ──► pods
-                       └─ signed identity ──► region tunnel (us) ──► region manager ──► pods
+                       ├─ signed identity ──► region tunnel (us) ──► region manager ──► pods
+                       └─ 307 + signed ticket ──► edge (eu) ──► region manager ──► pods
 
 region manager ── outbound WSS ──► central hub
 ```
@@ -327,10 +328,12 @@ peering or hub-to-region inbound access is required. The hub sends
 `X-Poddy-Region-Identity`, an HMAC-signed short-lived identity (2 minutes)
 containing the user and admin flag. Region managers reject every untrusted
 request, including direct browser requests without the signature. Workspace
-operations, logs, terminal WebSocket, browser VS Code, SSH details, desktop IDE
-tickets, and external-auth workspace callbacks are routed by the hub through
-the tunnel. SSH public keys are replicated from the hub registry to every
-region.
+operations, logs, SSH details, desktop tickets, and external-auth workspace
+callbacks are routed by the hub through the tunnel. With `edgeUrl` set on a
+region, browser VS Code, terminals, ports, and desktop connections go directly
+to the regional edge after a `307` redirect with a short-lived signed ticket;
+the hub is no longer in that data path. SSH public keys are replicated from the
+hub registry to every region.
 
 Central hub values:
 
@@ -346,16 +349,14 @@ regions:
   - name: eu
     displayName: Europe
     key: <same random key as regionManager.key in the eu cluster>
-    sshHost: ssh.example.com
-    sshPort: 2222
+    edgeUrl: https://edge.eu.example.com
     lat: 50.1109
     lon: 8.6821
     default: true
   - name: us
     displayName: United States
     key: <same random key as regionManager.key in the us cluster>
-    sshHost: ssh.example.com
-    sshPort: 2222
+    edgeUrl: https://edge.us.example.com
     lat: 39.0438
     lon: -77.4874
 ```
@@ -380,8 +381,12 @@ regionManager:
 replicaCount: 2
 ssh:
   enabled: true
-  publicHost: ssh.eu.example.com
-  existingHostKeySecret: poddy-host-key
+  # The hub terminates SSH for every workspace. Point this at the hub SSH
+  # endpoint, not at a region-specific hostname.
+  publicHost: ssh.example.com
+  publicPort: 2222
+  ca:
+    existingSecret: poddy-ssh-ca
 ```
 
 The hub ingress must forward WebSocket upgrades for

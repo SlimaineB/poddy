@@ -309,7 +309,12 @@ each region:
 - monitor tunnel reconnects and `502` responses;
 - keep the same SSH CA available to the hub and every region manager;
 - back up each region's workspace PVCs;
-- keep the hub at one replica or use sticky routing;
+- for hub HA, use stable desktop and SSH host keys so tickets and SSH trust
+  survive replica changes;
+- rely on Lease-based forwarding instead of sticky routing; hub replicas can
+  scale above one;
+- monitor the optional regional edge separately from the tunnel, and remember
+  there is no automatic edge failover;
 - test workspace creation in every region after an upgrade.
 
 See [Regions](regions.md) for the full checklist.

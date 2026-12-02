@@ -719,10 +719,22 @@
             "type": "string"
           },
           "sshPort": {
-            "type": "string"
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              }
+            ]
           },
           "default": {
             "type": "boolean"
+          },
+          "edgeUrl": {
+            "type": "string"
           }
         }
       }

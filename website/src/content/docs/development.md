@@ -94,6 +94,10 @@ payload, and connects through every portal replica. See the
 [chart README](https://github.com/slimaineb/poddy/blob/main/deploy/helm/poddy/README.md#validation-and-tests)
 for prerequisites.
 
+To build a full local HA and multi-region lab on kind, including a three-replica
+hub, one region, PostgreSQL, the edge redirect, and a replica failure test, see
+[Test HA and regions locally with kind](regions.md#test-ha-and-regions-locally-with-kind).
+
 ## Publishing images
 
 The GitHub Actions publish workflow builds and pushes the portal image,
