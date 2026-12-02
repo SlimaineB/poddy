@@ -92,9 +92,12 @@ dizaines de workspaces / sessions simultanées. À retravailler avant montée en
 
 ## Réduction des coûts
 
-- [ ] Mise en veille par inactivité : détecter l'absence d'activité SSH (frappe de touche), de trafic réseau ou d'utilisation CPU pendant 30 minutes, puis arrêter automatiquement le Pod en conservant le PVC intact.
+- [x] Mise en veille par inactivité : seuil global `PODDY_IDLE_TIMEOUT`, override par workspace, présence terminal/IDE/SSH/ports et garde CPU pour les jobs longs. Le PVC est conservé.
+- [x] Bouton **Keep running** par workspace pour désactiver explicitement l'arrêt automatique (batchs longs ou peu gourmands en CPU).
+- [x] Wake-on-VS Code : le portail et l'extension démarrent un workspace arrêté avant d'ouvrir la session desktop.
+- [ ] Détecter la frappe et le trafic réseau réels (les heartbeats de présence ne distinguent pas une session ouverte d'une session active).
 - [ ] Étudier une détection d'inactivité via eBPF et/ou les sessions SSH, avec seuils configurables par template ou par workspace.
-- [ ] Wake-on-SSH / Wake-on-Web : intercepter une connexion SSH ou un clic VS Code alors que le workspace est arrêté, redémarrer le Pod en arrière-plan via une Gateway/Proxy en Go, puis ouvrir la session sans passer par le portail.
+- [ ] Wake-on-SSH / Wake-on-Web : intercepter une connexion SSH ou un clic navigateur alors que le workspace est arrêté, redémarrer le Pod en arrière-plan via une Gateway/Proxy en Go, puis ouvrir la session sans passer par le portail.
 - [ ] Calculateur de coût en temps réel : afficher sur le tableau de bord utilisateur/admin le coût du workspace à partir de sa quote-part CPU/RAM et du prix cloud configuré, pour encourager l'extinction des ressources.
 
 ## Collaboration & partage

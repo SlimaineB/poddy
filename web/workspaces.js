@@ -506,6 +506,14 @@ function renderCard(workspace) {
     metaRow.append(badge);
   }
 
+  if (workspace.idleTimeoutMinutes === 0) {
+    const badge = document.createElement("span");
+    badge.className = "badge keep-running";
+    badge.innerHTML = `${icon("play")}<span>Keep running</span>`;
+    badge.title = "Idle stop is disabled for this workspace.";
+    metaRow.append(badge);
+  }
+
   if (workspace.owner && (!workspace.access || !workspace.access.isOwner)) {
     const owner = document.createElement("span");
     owner.className = "badge owner";
@@ -580,15 +588,21 @@ function renderCard(workspace) {
 }
 
 function workspaceOpenGroups(workspace, running) {
-  const ides = workspaceIDEs(workspace).map((ide) => ({
-    ide,
-    label: ide.label,
-    icon: ide.icon,
-    brand: ide.brand,
-    title: ide.title(ideUsesLocalLaunch(ide)),
-    disabled: !running,
-    onSelect: () => launchWorkspaceIDE(ide, workspace),
-  }));
+  const canStart = !running && canManageWorkspace(workspace);
+  const ides = workspaceIDEs(workspace).map((ide) => {
+    const startable = canStart && ide.kind === "desktop";
+    return {
+      ide,
+      label: ide.label,
+      icon: ide.icon,
+      brand: ide.brand,
+      title: startable
+        ? `Start ${workspace.name} and open ${ide.label}`
+        : ide.title(ideUsesLocalLaunch(ide)),
+      disabled: !running && !startable,
+      onSelect: () => launchWorkspaceIDE(ide, workspace),
+    };
+  });
 
   const connect = [];
   if (state.config.ssh) {
@@ -702,12 +716,17 @@ function renderWorkspaceActions(workspace) {
 
   if (stopped) {
     if (canManage) {
-      const start = document.createElement("button");
-      start.type = "button";
-      start.className = "button small start";
-      start.innerHTML = `${icon("play")}Start`;
-      start.addEventListener("click", () => runWorkspaceAction(workspace, "start", start));
-      actions.append(start);
+      const open = workspaceOpenControl(workspace, running);
+      if (open) {
+        actions.append(open);
+      } else {
+        const start = document.createElement("button");
+        start.type = "button";
+        start.className = "button small start";
+        start.innerHTML = `${icon("play")}Start`;
+        start.addEventListener("click", () => runWorkspaceAction(workspace, "start", start));
+        actions.append(start);
+      }
     }
   } else {
     const open = workspaceOpenControl(workspace, running);
@@ -717,6 +736,9 @@ function renderWorkspaceActions(workspace) {
   const overflow = [
     { label: "Details", icon: "info", onSelect: () => showDetails(workspace) },
   ];
+  if (stopped && canManage) {
+    overflow.push({ label: "Start", icon: "play", onSelect: () => runWorkspaceAction(workspace, "start") });
+  }
   if (!stopped && canManage) {
     overflow.push(
       { label: "Restart", icon: "refresh", onSelect: () => confirmWorkspaceAction(workspace, "restart") },
@@ -1609,6 +1631,7 @@ function renderDetails(ws) {
 
   els.detailList.append(detailRow("Status", status));
   els.detailList.append(detailRow("Auto-stop", scheduleSummary(ws.schedule) || "Disabled"));
+  els.detailList.append(detailRow("Idle timeout", idleTimeoutSummary(ws.idleTimeoutMinutes, ws.defaultIdleTimeoutMinutes)));
   if (ws.region) {
     els.detailList.append(detailRow("Region", ws.regionDisplayName || ws.region));
   }
@@ -1674,6 +1697,14 @@ function renderDetails(ws) {
   renderDetailQuota(ws.quota);
   renderAccessPanel(ws);
   renderScheduleForm(ws.schedule, canManageWorkspace(ws));
+  renderIdleForm(ws.idleTimeoutMinutes, ws.defaultIdleTimeoutMinutes, canManageWorkspace(ws));
+}
+
+function idleTimeoutSummary(minutes, fallback) {
+  if (minutes === null || minutes === undefined) {
+    return fallback > 0 ? `Default (${fallback} min)` : "Disabled";
+  }
+  return Number(minutes) === 0 ? "Keep running" : `${minutes} min`;
 }
 
 function templateVersionControl(ws) {
@@ -1941,6 +1972,17 @@ function renderDetailQuota(quota) {
     grid.append(card);
   }
   body.append(note, grid);
+  if (state.me.isAdmin && quota.owner) {
+    const actions = document.createElement("div");
+    actions.className = "form-actions workspace-quota-actions";
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "button ghost small";
+    edit.innerHTML = `${icon("shield")}Edit owner quota`;
+    edit.addEventListener("click", () => openQuotaEditor(quota.owner));
+    actions.append(edit);
+    body.append(actions);
+  }
   els.detailQuotaBody.replaceChildren(body);
 }
 
@@ -1965,6 +2007,66 @@ function renderScheduleForm(schedule, canManage = true) {
       input.disabled = true;
     }
   }
+}
+
+function renderIdleForm(minutes, fallback, canManage = true) {
+  const keepRunning = Number(minutes) === 0;
+  els.detailIdleMinutes.value = minutes === null || minutes === undefined ? "" : String(minutes);
+  els.detailIdleMinutes.placeholder = fallback > 0 ? `${fallback} (default)` : "Disabled";
+  els.detailIdleMinutes.disabled = !canManage;
+  els.detailIdleKeep.hidden = !canManage;
+  els.detailIdleKeep.textContent = keepRunning ? "Allow idle stop" : "Keep running";
+  els.detailIdleKeep.title = keepRunning
+    ? "Restore the default inactivity timeout"
+    : "Disable inactivity stops for this workspace";
+  els.detailIdleSave.hidden = !canManage;
+}
+
+async function putIdleTimeout(minutes, button, message) {
+  const workspace = state.detailWorkspace;
+  if (!workspace) return;
+  const original = button.innerHTML;
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  button.innerHTML = `<span class="spinner small"></span>Saving`;
+  try {
+    const updated = await api(`/api/workspaces/${encodeURIComponent(workspace.name)}/idle`, {
+      method: "PUT",
+      body: JSON.stringify({ minutes }),
+    });
+    state.detailWorkspace = updated;
+    toast(message, "success");
+    await refreshDetails();
+    await load({ silent: true });
+  } catch (err) {
+    toast(err.message || "Failed to save idle timeout.");
+  } finally {
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+    button.innerHTML = original;
+  }
+}
+
+async function saveIdleTimeout(event) {
+  event.preventDefault();
+  const raw = els.detailIdleMinutes.value.trim();
+  const minutes = raw === "" ? null : Number(raw);
+  if (minutes !== null && (!Number.isInteger(minutes) || minutes < 0)) {
+    toast("Use zero or a positive number of minutes.");
+    return;
+  }
+  await putIdleTimeout(minutes, els.detailIdleSave, "Idle timeout saved.");
+}
+
+async function toggleKeepRunning() {
+  const workspace = state.detailWorkspace;
+  if (!workspace) return;
+  const keepRunning = Number(workspace.idleTimeoutMinutes) !== 0;
+  await putIdleTimeout(
+    keepRunning ? 0 : null,
+    els.detailIdleKeep,
+    keepRunning ? "Workspace will keep running until stopped manually." : "Idle timeout restored.",
+  );
 }
 
 async function saveSchedule(event) {

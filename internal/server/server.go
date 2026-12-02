@@ -82,9 +82,10 @@ type Server struct {
 	Metrics     *metrics.Metrics
 	Backups     *backup.Store
 
-	LiveMetrics *monitoring.Provider
-	Prometheus  *monitoring.PrometheusClient
-	Monitoring  MonitoringConfig
+	LiveMetrics        *monitoring.Provider
+	Prometheus         *monitoring.PrometheusClient
+	Monitoring         MonitoringConfig
+	DefaultIdleTimeout time.Duration
 
 	GlobalDotfiles dotfiles.Config
 
@@ -213,11 +214,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/workspaces/{name}/restart", s.restart)
 	mux.HandleFunc("PUT /api/workspaces/{name}/template", s.updateWorkspaceTemplate)
 	mux.HandleFunc("PUT /api/workspaces/{name}/schedule", s.updateWorkspaceSchedule)
+	mux.HandleFunc("PUT /api/workspaces/{name}/idle", s.updateWorkspaceIdle)
 	mux.HandleFunc("POST /api/workspaces/{name}/vscode", s.vscode)
 	mux.HandleFunc("POST /api/workspaces/{name}/cursor", s.cursor)
 	mux.HandleFunc("POST /api/workspaces/{name}/gateway", s.gateway)
 	mux.HandleFunc("POST /api/workspaces/{name}/desktop", s.desktop)
 	mux.HandleFunc("POST /api/desktop/enroll", s.desktopEnroll)
+	mux.HandleFunc("POST /api/desktop/workspace/start", s.desktopStartWorkspace)
 	mux.HandleFunc("POST /api/desktop/workspace/update", s.desktopUpdateWorkspace)
 	mux.HandleFunc("GET /api/desktop/ssh", s.desktopSSH)
 	mux.HandleFunc("/api/workspaces/{name}/code/", s.browserVSCode)

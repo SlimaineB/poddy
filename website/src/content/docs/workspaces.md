@@ -191,6 +191,25 @@ The schedule is stored on the workspace and survives portal restarts. It applies
 to one workspace at a time; use team quotas and templates for fleet-wide
 defaults.
 
+## Idle timeout
+
+The details dialog also has an **Idle timeout** field. Leave it empty to inherit
+the portal default, enter a positive number of minutes to stop the workspace
+after that much inactivity, or enter `0` to disable idle stops for this
+workspace. Workspaces with an enabled auto-stop schedule are managed by the
+schedule instead. Use **Keep running** to disable idle stops without typing a
+value, or **Allow idle stop** to restore the inherited default.
+
+Activity includes terminal, browser IDE, desktop IDE, SSH, and port-forward
+sessions. A workspace using more than a small amount of CPU is also treated as
+busy so long-running jobs are not interrupted. Idle stops keep the home volume
+and do not override a manual start: opening VS Code on a stopped workspace
+starts it again before connecting.
+
+Administrators set the default with `workspace.idleTimeout` in the Helm chart
+(for example `30m`). The default is `0s`, which disables idle stops until an
+owner sets a value.
+
 ## SSH keys and external accounts
 
 - **SSH keys** stores public keys used for SSH and workspaces. You can

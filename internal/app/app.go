@@ -568,20 +568,21 @@ func Run(ctx context.Context, args []string) error {
 	}
 
 	srv := &server.Server{
-		Workspaces:     manager,
-		Backups:        backups,
-		RBAC:           rbacStore,
-		Users:          userStore,
-		Shares:         shareStore,
-		Environment:    environmentStore,
-		Dotfiles:       dotfilesStore,
-		GlobalDotfiles: globalDotfiles,
-		Metadata:       metadataStore,
-		Access:         accessStore,
-		Quota:          quotaStore,
-		Metrics:        appMetrics,
-		LiveMetrics:    liveMetrics,
-		Prometheus:     prometheusClient,
+		Workspaces:         manager,
+		Backups:            backups,
+		RBAC:               rbacStore,
+		Users:              userStore,
+		Shares:             shareStore,
+		Environment:        environmentStore,
+		Dotfiles:           dotfilesStore,
+		GlobalDotfiles:     globalDotfiles,
+		Metadata:           metadataStore,
+		Access:             accessStore,
+		Quota:              quotaStore,
+		Metrics:            appMetrics,
+		LiveMetrics:        liveMetrics,
+		Prometheus:         prometheusClient,
+		DefaultIdleTimeout: cfg.IdleTimeout,
 		Monitoring: server.MonitoringConfig{
 			Enabled:       cfg.MonitoringEnabled,
 			Live:          cfg.MonitoringLive,
@@ -637,6 +638,13 @@ func Run(ctx context.Context, args []string) error {
 		ExternalAuth:             externalAuth,
 		ExternalAuthURL:          cfg.ExternalAuthURL,
 		ExternalAuthRedirectBase: cfg.ExternalAuthRedirectBase,
+	}
+
+	go srv.RunIdleLoop(ctx, server.DefaultIdleInterval)
+	if cfg.IdleTimeout > 0 {
+		log.Printf("workspace idle timeout enabled (default %s)", cfg.IdleTimeout)
+	} else {
+		log.Printf("workspace idle checks enabled (default timeout disabled)")
 	}
 
 	httpServer := &http.Server{

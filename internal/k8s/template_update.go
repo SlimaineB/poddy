@@ -19,6 +19,7 @@ var templateManagedAnnotations = []string{
 	annotationApps,
 	annotationParameters,
 	annotationSchedule,
+	annotationIdleTimeout,
 	annotationStorage,
 	annotationStorageClass,
 	annotationPortalURL,
@@ -189,6 +190,7 @@ func (m *Manager) buildUpdatedPod(ctx context.Context, name string, state Worksp
 			pod.Annotations[annotationSchedule] = string(raw)
 		}
 	}
+	setIdleTimeoutAnnotation(pod.Annotations, state.IdleTimeoutMinutes)
 	return pod, nil
 }
 

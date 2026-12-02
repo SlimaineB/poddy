@@ -431,6 +431,9 @@
           "items": {
             "type": "string"
           }
+        },
+        "idleTimeout": {
+          "type": "string"
         }
       }
     },

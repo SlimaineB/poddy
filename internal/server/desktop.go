@@ -15,7 +15,6 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"poddy/internal/k8s"
 	"poddy/internal/region"
 	"poddy/internal/userkeys"
 )
@@ -40,6 +39,7 @@ type desktopPayload struct {
 	ConnectTicket           string `json:"connectTicket,omitempty"`
 	Transport               string `json:"transport,omitempty"`
 	Workspace               string `json:"workspace"`
+	WorkspacePhase          string `json:"workspacePhase,omitempty"`
 	Template                string `json:"template,omitempty"`
 	TemplateVersion         string `json:"templateVersion,omitempty"`
 	TemplateActiveVersion   string `json:"templateActiveVersion,omitempty"`
@@ -76,6 +76,7 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 	sshPort := s.SSHPort
 	owner := ""
 	admin := s.isAdmin(id, cfg)
+	workspacePhase := ""
 	templateName := ""
 	templateVersion := ""
 	templateActiveVersion := ""
@@ -90,6 +91,7 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		owner = info.Owner
+		workspacePhase = info.Phase
 		templateName = info.Template
 		templateVersion = info.TemplateVersion
 		templateActiveVersion = info.TemplateActiveVersion
@@ -120,6 +122,7 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 		}
 		owner = decision.Owner
 		if workspace, err := s.Workspaces.GetWorkspace(r.Context(), name); err == nil {
+			workspacePhase = workspace.Phase
 			templateName = workspace.Template
 			templateVersion = workspace.TemplateVersion
 			templateActiveVersion = workspace.TemplateActiveVersion
@@ -170,6 +173,7 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 		ConnectTicket:           connectTicket,
 		Transport:               transport,
 		Workspace:               name,
+		WorkspacePhase:          workspacePhase,
 		Template:                templateName,
 		TemplateVersion:         templateVersion,
 		TemplateActiveVersion:   templateActiveVersion,
@@ -222,12 +226,12 @@ func (s *Server) desktopEnroll(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else if s.Workspaces != nil {
-		pod, err := s.Workspaces.Get(r.Context(), claims.Workspace)
+		workspace, err := s.Workspaces.GetWorkspace(r.Context(), claims.Workspace)
 		if err != nil {
 			http.Error(w, "workspace not found", http.StatusNotFound)
 			return
 		}
-		if !strings.EqualFold(strings.TrimSpace(claims.Owner), strings.TrimSpace(k8s.Owner(pod))) {
+		if !strings.EqualFold(strings.TrimSpace(claims.Owner), strings.TrimSpace(workspace.Owner)) {
 			http.Error(w, "workspace not found", http.StatusNotFound)
 			return
 		}

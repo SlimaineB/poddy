@@ -322,6 +322,20 @@ async function loadUserQuotas() {
   }
 }
 
+async function openQuotaEditor(identity) {
+  if (!state.me.isAdmin || !identity) return;
+  await loadUserQuotas();
+  openUserQuota(identity, userQuotaEntry(identity));
+}
+
+async function editMyQuota() {
+  if (!state.me.isAdmin) return;
+  const identity = state.me.email || state.me.username;
+  if (!identity) return;
+  els.myQuotaDialog.close();
+  await openQuotaEditor(identity);
+}
+
 function openUserQuota(user, entry) {
   if (!els.userDetailView) return;
   state.quotaUser = user;
@@ -495,6 +509,7 @@ function renderMyQuotaDialog() {
     ["Storage", usage.storage || "0", effective.storage, "storage"],
   ];
   els.myQuotaMeters.replaceChildren(...metrics.map(([label, used, max, kind]) => quotaMeterCard(label, used, max, kind)));
+  if (els.myQuotaEdit) els.myQuotaEdit.hidden = !state.me.isAdmin;
 }
 
 async function loadMyQuota() {
@@ -518,3 +533,4 @@ async function openMyQuota() {
 }
 
 if (els.myQuota) els.myQuota.addEventListener("click", openMyQuota);
+if (els.myQuotaEdit) els.myQuotaEdit.addEventListener("click", editMyQuota);

@@ -119,6 +119,7 @@ name (without the leading `v`) is used.
 | `workspace.imageRegistry` | `""` | Global fallback registry prefix for workspace and sidecar images. Path prefixes such as `mirror.example.com/cache` are supported and applied once. |
 | `workspace.imageRegistryMap` | `{}` | Per-host registry mirrors. Keys are source hosts (`ghcr.io`, `docker.io`, `localhost:5000`) or `*`; values are target prefixes. Exact host wins, then `*`, then `imageRegistry`. An empty value leaves that host untouched. |
 | `workspace.imagePullSecrets` | `[]` | Image pull Secrets applied to workspace pods (private registry mirror). |
+| `workspace.idleTimeout` | `0s` | Default inactivity timeout for workspaces. Owners can override it per workspace; `0s` disables idle stops by default. Examples: `30m`, `2h`. |
 | `vscodeExtension.id` | `slimaineb.poddy-remote` | Extension identifier shown in the portal. Empty uses the metadata embedded in the image. |
 | `vscodeExtension.version` | `0.1.1` | Extension version shown in the portal. Empty uses the metadata embedded in the image. |
 | `vscodeExtension.releaseUrl` | GitHub release | Release page linked from the portal. Empty uses the metadata embedded in the image. |

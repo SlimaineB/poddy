@@ -22,6 +22,7 @@ const (
 	annotationSchedule          = "poddy.io/schedule"
 	annotationStoppedAt         = "poddy.io/stopped-at"
 	annotationStoppedBySchedule = "poddy.io/stopped-by-schedule"
+	annotationIdleTimeout       = "poddy.io/idle-timeout"
 	annotationTemplateVersion   = "poddy.io/template-version"
 	annotationParameters        = "poddy.io/parameters"
 	annotationStorage           = "poddy.io/storage"
@@ -175,22 +176,23 @@ func stateFromStatefulSet(sts *appsv1.StatefulSet) WorkspaceState {
 	pod := podFromStatefulSet(sts)
 	name := workspaceName(sts)
 	state := WorkspaceState{
-		Name:            name,
-		Template:        pod.Labels[labelTemplate],
-		TemplateVersion: pod.Annotations[annotationTemplateVersion],
-		Owner:           Owner(pod),
-		Image:           containerImage(pod, ContainerName),
-		CreatedAt:       sts.CreationTimestamp.Time,
-		Persistent:      hasPVC(pod),
-		Storage:         pod.Annotations[annotationStorage],
-		StorageClass:    pod.Annotations[annotationStorageClass],
-		Parameters:      parametersFromAnnotations(pod.Annotations),
-		Apps:            appsFromAnnotations(pod.Annotations),
-		Schedule:        scheduleFromPod(pod),
-		PortalURL:       pod.Annotations[annotationPortalURL],
-		Labels:          copyStringMap(pod.Labels),
-		Annotations:     copyStringMap(pod.Annotations),
-		Spec:            *pod.Spec.DeepCopy(),
+		Name:               name,
+		Template:           pod.Labels[labelTemplate],
+		TemplateVersion:    pod.Annotations[annotationTemplateVersion],
+		IdleTimeoutMinutes: idleTimeoutFromAnnotations(pod.Annotations),
+		Owner:              Owner(pod),
+		Image:              containerImage(pod, ContainerName),
+		CreatedAt:          sts.CreationTimestamp.Time,
+		Persistent:         hasPVC(pod),
+		Storage:            pod.Annotations[annotationStorage],
+		StorageClass:       pod.Annotations[annotationStorageClass],
+		Parameters:         parametersFromAnnotations(pod.Annotations),
+		Apps:               appsFromAnnotations(pod.Annotations),
+		Schedule:           scheduleFromPod(pod),
+		PortalURL:          pod.Annotations[annotationPortalURL],
+		Labels:             copyStringMap(pod.Labels),
+		Annotations:        copyStringMap(pod.Annotations),
+		Spec:               *pod.Spec.DeepCopy(),
 	}
 	delete(state.Annotations, annotationState)
 	state.Spec.NodeName = ""

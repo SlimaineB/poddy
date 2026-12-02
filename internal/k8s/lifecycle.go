@@ -346,6 +346,7 @@ func (m *Manager) podFromState(state WorkspaceState) *corev1.Pod {
 		pod.Annotations = map[string]string{}
 	}
 	delete(pod.Annotations, annotationState)
+	setIdleTimeoutAnnotation(pod.Annotations, state.IdleTimeoutMinutes)
 	if state.Owner != "" {
 		pod.Annotations[annotationOwner] = state.Owner
 	}

@@ -93,6 +93,8 @@ els.createForm.addEventListener("input", () => setFormError(els.createError, "")
 els.scheduleEnabled.addEventListener("change", () => syncScheduleFields(els.createForm, els.scheduleEnabled.checked));
 els.detailScheduleEnabled.addEventListener("change", () => syncScheduleFields(els.detailScheduleForm, els.detailScheduleEnabled.checked));
 els.detailScheduleForm.addEventListener("submit", saveSchedule);
+els.detailIdleForm.addEventListener("submit", saveIdleTimeout);
+els.detailIdleKeep.addEventListener("click", toggleKeepRunning);
 
 els.createForm.addEventListener("submit", async (event) => {
   event.preventDefault();

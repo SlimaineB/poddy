@@ -161,6 +161,8 @@ async function openIDE(ide, workspace, element) {
 
 function ideButton(ide, workspace, { dialog = false } = {}) {
   const running = workspace.phase === "Running";
+  const canStart = !running && ide.kind === "desktop"
+    && typeof canManageWorkspace === "function" && canManageWorkspace(workspace);
   const local = ideUsesLocalLaunch(ide);
   const isLink = ide.kind === "browser";
   const element = document.createElement(isLink ? "a" : "button");
@@ -177,7 +179,7 @@ function ideButton(ide, workspace, { dialog = false } = {}) {
     element.type = "button";
   }
 
-  if (!running) {
+  if (!running && !canStart) {
     element.title = "Workspace is not running";
     element.setAttribute("aria-disabled", "true");
     element.tabIndex = -1;
@@ -189,6 +191,9 @@ function ideButton(ide, workspace, { dialog = false } = {}) {
       element.disabled = true;
     }
     return element;
+  }
+  if (!running && canStart) {
+    element.title = `Start ${workspace.name} and open ${ide.label}`;
   }
 
   element.addEventListener("click", (event) => {

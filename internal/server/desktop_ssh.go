@@ -40,7 +40,7 @@ func (s *Server) desktopSSH(w http.ResponseWriter, r *http.Request) {
 					http.Error(w, "invalid edge ticket", http.StatusUnauthorized)
 					return
 				}
-				s.serveDesktopSSH(w, r, workspace)
+				s.serveDesktopSSH(w, r, workspace, claims.User)
 				return
 			}
 			// A desktop ticket from the hub tunnel also uses ?ticket=. If it
@@ -60,13 +60,16 @@ func (s *Server) desktopSSH(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "workspace does not match ticket", http.StatusForbidden)
 		return
 	}
-	s.serveDesktopSSH(w, r, claims.Workspace)
+	s.serveDesktopSSH(w, r, claims.Workspace, claims.Owner)
 }
 
-func (s *Server) serveDesktopSSH(w http.ResponseWriter, r *http.Request, workspace string) {
+func (s *Server) serveDesktopSSH(w http.ResponseWriter, r *http.Request, workspace, actor string) {
 	if s.DesktopDial == nil {
 		http.Error(w, "desktop SSH is not configured", http.StatusNotImplemented)
 		return
+	}
+	if s.Access != nil && strings.TrimSpace(actor) != "" {
+		defer s.trackPresence(workspace, actor, "desktop")()
 	}
 	workspaceConn, err := s.DesktopDial(r.Context(), workspace, 22)
 	if err != nil {

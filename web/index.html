@@ -1216,6 +1216,17 @@
             <button id="detail-schedule-save" class="button primary small" type="submit">Save schedule</button>
           </div>
         </form>
+        <form id="detail-idle-form" class="schedule-form">
+          <label class="field">
+            <span>Stop after inactivity</span>
+            <input id="detail-idle-minutes" type="number" min="0" step="5" inputmode="numeric" placeholder="Disabled">
+          </label>
+          <p class="hint">Minutes without terminal, SSH, IDE, or port activity. Use 0 to disable, or leave empty to use the portal default.</p>
+          <div class="form-actions">
+            <button id="detail-idle-keep" class="button ghost small" type="button">Keep running</button>
+            <button id="detail-idle-save" class="button primary small" type="submit">Save idle timeout</button>
+          </div>
+        </form>
       </section>
       </div>
       <div id="detail-panel-logs" class="detail-tab-panel" data-detail-tab="logs" role="tabpanel" aria-labelledby="detail-tab-logs">
@@ -1336,6 +1347,7 @@
       <p class="hint">Quota usage counts the workspace container only. Platform sidecars are not charged.</p>
     </div>
     <footer class="dialog-footer">
+      <button id="my-quota-edit" class="button primary" type="button" hidden>Edit quota</button>
       <button class="button ghost" type="button" data-close>Close</button>
     </footer>
   </dialog>

@@ -27,21 +27,23 @@ func toWorkspace(pod *corev1.Pod) Workspace {
 	}
 	cpu, memory := resourceRequests(pod.Spec)
 	return Workspace{
-		Name:            pod.Labels[labelWorkspace],
-		Template:        pod.Labels[labelTemplate],
-		TemplateVersion: pod.Annotations[annotationTemplateVersion],
-		Phase:           phase,
-		Image:           containerImage(pod, ContainerName),
-		Owner:           Owner(pod),
-		Persistent:      hasPVC(pod),
-		BrowserVSCode:   hasContainer(pod, BrowserVSCodeContainer),
-		JupyterLab:      hasContainer(pod, JupyterLabContainer),
-		Apps:            appsFromAnnotations(pod.Annotations),
-		CPU:             quantityString(cpu),
-		Memory:          quantityString(memory),
-		Storage:         storageFromPod(pod),
-		CreatedAt:       pod.CreationTimestamp.Time,
-		Schedule:        scheduleFromPod(pod),
+		Name:               pod.Labels[labelWorkspace],
+		Template:           pod.Labels[labelTemplate],
+		TemplateVersion:    pod.Annotations[annotationTemplateVersion],
+		Phase:              phase,
+		Image:              containerImage(pod, ContainerName),
+		Owner:              Owner(pod),
+		Persistent:         hasPVC(pod),
+		BrowserVSCode:      hasContainer(pod, BrowserVSCodeContainer),
+		JupyterLab:         hasContainer(pod, JupyterLabContainer),
+		Apps:               appsFromAnnotations(pod.Annotations),
+		CPU:                quantityString(cpu),
+		Memory:             quantityString(memory),
+		Storage:            storageFromPod(pod),
+		CreatedAt:          pod.CreationTimestamp.Time,
+		StartedAt:          workspaceStartedAt(pod),
+		IdleTimeoutMinutes: idleTimeoutFromAnnotations(pod.Annotations),
+		Schedule:           scheduleFromPod(pod),
 	}
 }
 
@@ -64,23 +66,28 @@ func workspaceFromState(state WorkspaceState, phase string) Workspace {
 	if apps == nil {
 		apps = appsFromAnnotations(state.Annotations)
 	}
+	idleTimeout := state.IdleTimeoutMinutes
+	if idleTimeout == nil {
+		idleTimeout = idleTimeoutFromAnnotations(state.Annotations)
+	}
 	return Workspace{
-		Name:              state.Name,
-		Template:          state.Template,
-		TemplateVersion:   state.TemplateVersion,
-		Phase:             phase,
-		Image:             state.Image,
-		Owner:             state.Owner,
-		Persistent:        state.Persistent,
-		BrowserVSCode:     hasContainerSpec(state.Spec, BrowserVSCodeContainer),
-		JupyterLab:        hasContainerSpec(state.Spec, JupyterLabContainer),
-		Apps:              apps,
-		CPU:               quantityString(cpu),
-		Memory:            quantityString(memory),
-		Storage:           state.Storage,
-		CreatedAt:         state.CreatedAt,
-		Schedule:          cloneSchedule(state.Schedule),
-		StoppedBySchedule: state.StoppedBySchedule,
+		Name:               state.Name,
+		Template:           state.Template,
+		TemplateVersion:    state.TemplateVersion,
+		Phase:              phase,
+		Image:              state.Image,
+		Owner:              state.Owner,
+		Persistent:         state.Persistent,
+		BrowserVSCode:      hasContainerSpec(state.Spec, BrowserVSCodeContainer),
+		JupyterLab:         hasContainerSpec(state.Spec, JupyterLabContainer),
+		Apps:               apps,
+		CPU:                quantityString(cpu),
+		Memory:             quantityString(memory),
+		Storage:            state.Storage,
+		CreatedAt:          state.CreatedAt,
+		IdleTimeoutMinutes: cloneInt(idleTimeout),
+		Schedule:           cloneSchedule(state.Schedule),
+		StoppedBySchedule:  state.StoppedBySchedule,
 	}
 }
 

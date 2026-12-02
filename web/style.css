@@ -1641,6 +1641,12 @@ select {
   color: #1d4ed8;
 }
 
+.badge.keep-running {
+  border-color: rgba(22, 163, 74, 0.2);
+  background: rgba(22, 163, 74, 0.1);
+  color: #15803d;
+}
+
 .badge.presence {
   max-width: 320px;
   overflow: hidden;

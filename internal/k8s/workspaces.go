@@ -76,24 +76,26 @@ var (
 )
 
 type Workspace struct {
-	Name                    string    `json:"name"`
-	Template                string    `json:"template"`
-	TemplateVersion         string    `json:"templateVersion,omitempty"`
-	TemplateActiveVersion   string    `json:"templateActiveVersion,omitempty"`
-	TemplateUpdateAvailable bool      `json:"templateUpdateAvailable,omitempty"`
-	Phase                   string    `json:"phase"`
-	Image                   string    `json:"image"`
-	Owner                   string    `json:"owner,omitempty"`
-	Persistent              bool      `json:"persistent"`
-	BrowserVSCode           bool      `json:"browserVSCode,omitempty"`
-	JupyterLab              bool      `json:"jupyterLab,omitempty"`
-	Apps                    []string  `json:"apps"`
-	CPU                     string    `json:"cpu,omitempty"`
-	Memory                  string    `json:"memory,omitempty"`
-	Storage                 string    `json:"storage,omitempty"`
-	Region                  string    `json:"region,omitempty"`
-	CreatedAt               time.Time `json:"createdAt"`
-	Schedule                *Schedule `json:"schedule,omitempty"`
+	Name                    string     `json:"name"`
+	Template                string     `json:"template"`
+	TemplateVersion         string     `json:"templateVersion,omitempty"`
+	TemplateActiveVersion   string     `json:"templateActiveVersion,omitempty"`
+	TemplateUpdateAvailable bool       `json:"templateUpdateAvailable,omitempty"`
+	Phase                   string     `json:"phase"`
+	Image                   string     `json:"image"`
+	Owner                   string     `json:"owner,omitempty"`
+	Persistent              bool       `json:"persistent"`
+	BrowserVSCode           bool       `json:"browserVSCode,omitempty"`
+	JupyterLab              bool       `json:"jupyterLab,omitempty"`
+	Apps                    []string   `json:"apps"`
+	CPU                     string     `json:"cpu,omitempty"`
+	Memory                  string     `json:"memory,omitempty"`
+	Storage                 string     `json:"storage,omitempty"`
+	Region                  string     `json:"region,omitempty"`
+	CreatedAt               time.Time  `json:"createdAt"`
+	StartedAt               *time.Time `json:"startedAt,omitempty"`
+	IdleTimeoutMinutes      *int       `json:"idleTimeoutMinutes,omitempty"`
+	Schedule                *Schedule  `json:"schedule,omitempty"`
 	// Access is filled by the portal for the requesting user. It carries
 	// presence and owner-approval state; it is never stored on the pod.
 	Access *WorkspaceAccess `json:"access,omitempty"`
@@ -351,6 +353,9 @@ func assembleWorkspaces(statefulSets []*appsv1.StatefulSet, pods []*corev1.Pod, 
 		pod := podsByWorkspace[name]
 		ws := workspaceFromStatefulSet(sts)
 		ws.Phase = phaseForStatefulSet(sts, pod)
+		if pod != nil {
+			ws.StartedAt = workspaceStartedAt(pod)
+		}
 		if ws.Storage == "" {
 			ws.Storage = storage[name]
 		}
@@ -494,6 +499,7 @@ func (m *Manager) GetWorkspacePod(ctx context.Context, name string) (Workspace, 
 			runningPod = pod
 		}
 		workspace.Phase = phaseForStatefulSet(sts, runningPod)
+		workspace.StartedAt = workspaceStartedAt(runningPod)
 		workspace.StoppedBySchedule = sts.Annotations[annotationStoppedBySchedule] == "true"
 		return m.enrichTemplateVersion(workspace), pod, nil
 	} else if !apierrors.IsNotFound(err) {

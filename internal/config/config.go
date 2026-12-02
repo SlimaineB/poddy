@@ -23,6 +23,7 @@ type Config struct {
 	MonitoringGlobal          bool
 	MonitoringCosts           bool
 	MonitoringCostsForUsers   bool
+	IdleTimeout               time.Duration
 	CostCPUCoreHour           float64
 	CostMemoryGBHour          float64
 	CostStorageGBMonth        float64
@@ -130,6 +131,7 @@ func Load(args []string) (Config, error) {
 		MonitoringGlobal:          envBool("PODDY_MONITORING_GLOBAL", true),
 		MonitoringCosts:           envBool("PODDY_MONITORING_COSTS", false),
 		MonitoringCostsForUsers:   envBool("PODDY_MONITORING_COSTS_FOR_USERS", false),
+		IdleTimeout:               envDuration("PODDY_IDLE_TIMEOUT", 0),
 		CostCPUCoreHour:           envFloat("PODDY_COST_CPU_CORE_HOUR", 0),
 		CostMemoryGBHour:          envFloat("PODDY_COST_MEMORY_GB_HOUR", 0),
 		CostStorageGBMonth:        envFloat("PODDY_COST_STORAGE_GB_MONTH", 0),
@@ -233,6 +235,7 @@ func Load(args []string) (Config, error) {
 	fs.BoolVar(&cfg.MonitoringGlobal, "monitoring-global", cfg.MonitoringGlobal, "enable the portal-wide admin monitoring view")
 	fs.BoolVar(&cfg.MonitoringCosts, "monitoring-costs", cfg.MonitoringCosts, "enable FinOps cost data")
 	fs.BoolVar(&cfg.MonitoringCostsForUsers, "monitoring-costs-for-users", cfg.MonitoringCostsForUsers, "show cost data to workspace owners instead of admins only")
+	fs.DurationVar(&cfg.IdleTimeout, "idle-timeout", cfg.IdleTimeout, "stop workspaces after this much inactivity (0 disables; per-workspace override)")
 	fs.Float64Var(&cfg.CostCPUCoreHour, "cost-cpu-core-hour", cfg.CostCPUCoreHour, "FinOps price per CPU core per hour (0 disables CPU cost)")
 	fs.Float64Var(&cfg.CostMemoryGBHour, "cost-memory-gb-hour", cfg.CostMemoryGBHour, "FinOps price per memory GiB per hour (0 disables memory cost)")
 	fs.Float64Var(&cfg.CostStorageGBMonth, "cost-storage-gb-month", cfg.CostStorageGBMonth, "FinOps price per storage GiB per month (0 disables storage cost)")

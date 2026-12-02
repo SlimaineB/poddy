@@ -65,6 +65,13 @@ async function handleUri(context, uri) {
     console.log(`[poddy] enroll parse error: ${err && err.message}`);
   }
 
+  if (payload.workspacePhase === "Stopped") {
+    await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `Poddy: starting ${payload.workspace}` },
+      () => startWorkspace(payload)
+    );
+  }
+
   try {
     await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `Poddy: connecting to ${payload.workspace}` },
@@ -85,6 +92,12 @@ async function handleUri(context, uri) {
   const remote = vscode.Uri.parse(`vscode-remote://ssh-remote+${alias}/home/dev`);
   await vscode.commands.executeCommand("vscode.openFolder", remote, {
     forceNewWindow: true,
+  });
+}
+
+async function startWorkspace(payload) {
+  await postJSON(`${payload.api.replace(/\/$/, "")}/api/desktop/workspace/start`, {
+    ticket: payload.ticket,
   });
 }
 

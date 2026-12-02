@@ -184,6 +184,9 @@ workspace:
   # Existing image pull Secrets in the workspace namespace, applied to every
   # workspace pod. Use this for a private registry mirror.
   imagePullSecrets: []
+  # Default idle timeout for workspaces. Workspace owners can override it in
+  # the portal; 0s disables idle stops by default. Examples: 30m, 2h.
+  idleTimeout: "0s"
 
 # Central hub only. Each entry is mounted as a YAML regions file and points the
 # hub at a region manager's portal Service. Prefer regionsExistingSecret in

@@ -170,6 +170,8 @@ spec:
               value: {{ .Values.workspace.imageRegistryMap | toJson | quote }}
             - name: PODDY_WORKSPACE_IMAGE_PULL_SECRETS
               value: {{ join "," .Values.workspace.imagePullSecrets | quote }}
+            - name: PODDY_IDLE_TIMEOUT
+              value: {{ .Values.workspace.idleTimeout | quote }}
             - name: PODDY_MONITORING_ENABLED
               value: {{ .Values.monitoring.enabled | quote }}
             - name: PODDY_MONITORING_LIVE
