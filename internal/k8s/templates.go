@@ -81,9 +81,10 @@ func reloadTemplates(ctx context.Context, client kubernetes.Interface, namespace
 	return nil
 }
 
-// templateSources groups versioned ConfigMaps by template name and selects the
-// active version. Unversioned ConfigMaps remain valid as long as there is only
-// one version for that template.
+// templateSources groups versioned ConfigMaps by template name. Every version
+// is returned so the catalog can expose history; the active label is copied to
+// the source and validated here. Unversioned ConfigMaps remain valid as long as
+// there is only one version for that template.
 func templateSources(configMaps []corev1.ConfigMap) ([]templates.Source, error) {
 	type candidate struct {
 		source templates.Source
@@ -120,15 +121,13 @@ func templateSources(configMaps []corev1.ConfigMap) ([]templates.Source, error) 
 	}
 	sort.Strings(names)
 
-	sources := make([]templates.Source, 0, len(names))
+	sources := make([]templates.Source, 0, len(configMaps))
 	for _, name := range names {
 		candidates := groups[name]
 		active := 0
-		selected := 0
 		for i := range candidates {
 			if candidates[i].active {
 				active++
-				selected = i
 			}
 		}
 		switch {
@@ -137,7 +136,11 @@ func templateSources(configMaps []corev1.ConfigMap) ([]templates.Source, error) 
 		case active == 0 && len(candidates) > 1:
 			return nil, fmt.Errorf("template %q has %d versions but none is active (set %s=true on one ConfigMap)", name, len(candidates), TemplateActiveLabel)
 		}
-		sources = append(sources, candidates[selected].source)
+		for i := range candidates {
+			source := candidates[i].source
+			source.Active = candidates[i].active
+			sources = append(sources, source)
+		}
 	}
 	return sources, nil
 }

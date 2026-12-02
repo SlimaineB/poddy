@@ -112,7 +112,7 @@ kubectl -n poddy-workspaces label configmap node-1.0.0 poddy.io/template-active=
 kubectl -n poddy-workspaces label configmap node-2.0.0 poddy.io/template-active-
 ```
 
-The portal serves the active version, exposes it in the Templates page, and reloads in place.
+The portal serves the active version, exposes the full history in the Templates page and workspace **Version** row, and reloads in place. Existing workspaces keep their version until you apply an upgrade or rollback; the VS Code extension offers an **Update now** action when the workspace is behind.
 
 ## Push a template without Helm
 

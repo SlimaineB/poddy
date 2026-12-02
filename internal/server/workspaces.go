@@ -194,32 +194,43 @@ func (s *Server) workspaceDetails(w http.ResponseWriter, r *http.Request) {
 		log.Printf("workspace quota %s: %v", strings.ReplaceAll(strings.ReplaceAll(name, "\n", " "), "\r", " "), strings.ReplaceAll(strings.ReplaceAll(quotaErr.Error(), "\n", " "), "\r", " "))
 	}
 
+	var templateVersions any = []any{}
+	if s.Workspaces.Templates != nil && ws.Template != "" {
+		if versions, versionErr := s.Workspaces.Templates.Versions(ws.Template); versionErr == nil {
+			templateVersions = versions
+		}
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
-		"name":          ws.Name,
-		"template":      ws.Template,
-		"phase":         ws.Phase,
-		"image":         ws.Image,
-		"owner":         ws.Owner,
-		"persistent":    ws.Persistent,
-		"browserVSCode": ws.BrowserVSCode,
-		"jupyterLab":    ws.JupyterLab,
-		"apps":          ws.Apps,
-		"createdAt":     ws.CreatedAt,
-		"cpu":           ws.CPU,
-		"memory":        ws.Memory,
-		"storage":       ws.Storage,
-		"schedule":      ws.Schedule,
-		"podIP":         podIP,
-		"nodeName":      nodeName,
-		"podPhase":      podPhase,
-		"volumes":       volumes,
-		"owners":        nonNil(owners),
-		"users":         nonNil(users),
-		"teams":         nonNil(teams),
-		"teamMembers":   teamMembers,
-		"access":        accessInfo,
-		"environment":   environment,
-		"quota":         quotaInfo,
+		"name":                    ws.Name,
+		"template":                ws.Template,
+		"templateVersion":         ws.TemplateVersion,
+		"templateActiveVersion":   ws.TemplateActiveVersion,
+		"templateUpdateAvailable": ws.TemplateUpdateAvailable,
+		"templateVersions":        templateVersions,
+		"phase":                   ws.Phase,
+		"image":                   ws.Image,
+		"owner":                   ws.Owner,
+		"persistent":              ws.Persistent,
+		"browserVSCode":           ws.BrowserVSCode,
+		"jupyterLab":              ws.JupyterLab,
+		"apps":                    ws.Apps,
+		"createdAt":               ws.CreatedAt,
+		"cpu":                     ws.CPU,
+		"memory":                  ws.Memory,
+		"storage":                 ws.Storage,
+		"schedule":                ws.Schedule,
+		"podIP":                   podIP,
+		"nodeName":                nodeName,
+		"podPhase":                podPhase,
+		"volumes":                 volumes,
+		"owners":                  nonNil(owners),
+		"users":                   nonNil(users),
+		"teams":                   nonNil(teams),
+		"teamMembers":             teamMembers,
+		"access":                  accessInfo,
+		"environment":             environment,
+		"quota":                   quotaInfo,
 	})
 }
 
@@ -549,6 +560,58 @@ func (s *Server) updateWorkspaceSchedule(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		writeK8sError(w, err, http.StatusInternalServerError)
 		return
+	}
+	s.syncWorkspace(r.Context(), name)
+	writeJSON(w, http.StatusOK, ws)
+}
+
+func (s *Server) updateWorkspaceTemplate(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	id, ok := s.currentIdentity(r)
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	cfg, err := s.loadRBAC(r)
+	if err != nil {
+		http.Error(w, "rbac: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if s.Regions != nil {
+		s.proxyWorkspace(w, r)
+		return
+	}
+	allowed, err := s.workspaceManageAllowed(r, name, id, cfg)
+	if err != nil || !allowed {
+		http.Error(w, "workspace not found", http.StatusNotFound)
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
+	var input struct {
+		Version string `json:"version"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	setAuditTarget(r, name)
+	setAuditDetail(r, "version", input.Version)
+
+	ws, err := s.Workspaces.UpdateTemplate(r.Context(), name, input.Version)
+	if apierrors.IsNotFound(err) {
+		http.Error(w, "workspace not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		writeK8sError(w, err, http.StatusBadRequest)
+		return
+	}
+	if s.Forwards != nil {
+		s.Forwards.Remove(name)
+	}
+	if s.Local != nil {
+		_ = s.Local.RemoveSSHConfig(name)
 	}
 	s.syncWorkspace(r.Context(), name)
 	writeJSON(w, http.StatusOK, ws)

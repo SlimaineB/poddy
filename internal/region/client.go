@@ -46,17 +46,20 @@ type Client struct {
 }
 
 type WorkspaceInfo struct {
-	Name          string               `json:"name"`
-	Template      string               `json:"template"`
-	Phase         string               `json:"phase"`
-	Image         string               `json:"image"`
-	Owner         string               `json:"owner"`
-	Persistent    bool                 `json:"persistent"`
-	BrowserVSCode bool                 `json:"browserVSCode"`
-	JupyterLab    bool                 `json:"jupyterLab"`
-	Apps          []string             `json:"apps"`
-	CreatedAt     time.Time            `json:"createdAt"`
-	Access        *k8s.WorkspaceAccess `json:"access,omitempty"`
+	Name                    string               `json:"name"`
+	Template                string               `json:"template"`
+	TemplateVersion         string               `json:"templateVersion,omitempty"`
+	TemplateActiveVersion   string               `json:"templateActiveVersion,omitempty"`
+	TemplateUpdateAvailable bool                 `json:"templateUpdateAvailable,omitempty"`
+	Phase                   string               `json:"phase"`
+	Image                   string               `json:"image"`
+	Owner                   string               `json:"owner"`
+	Persistent              bool                 `json:"persistent"`
+	BrowserVSCode           bool                 `json:"browserVSCode"`
+	JupyterLab              bool                 `json:"jupyterLab"`
+	Apps                    []string             `json:"apps"`
+	CreatedAt               time.Time            `json:"createdAt"`
+	Access                  *k8s.WorkspaceAccess `json:"access,omitempty"`
 }
 
 type TopologyResource struct {
@@ -474,6 +477,9 @@ func infoFromMap(value map[string]any) WorkspaceInfo {
 	var out WorkspaceInfo
 	out.Name, _ = value["name"].(string)
 	out.Template, _ = value["template"].(string)
+	out.TemplateVersion, _ = value["templateVersion"].(string)
+	out.TemplateActiveVersion, _ = value["templateActiveVersion"].(string)
+	out.TemplateUpdateAvailable, _ = value["templateUpdateAvailable"].(bool)
 	out.Phase, _ = value["phase"].(string)
 	out.Image, _ = value["image"].(string)
 	out.Owner, _ = value["owner"].(string)

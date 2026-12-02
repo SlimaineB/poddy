@@ -7,9 +7,12 @@ dedicated machine key, enrolls the public key, writes a single
 `Host poddy-desktop-*` block to the real `~/.ssh/config`, waits for the
 workspace to accept SSH, and opens Remote-SSH on `/home/dev`. Legacy
 per-workspace blocks and `poddy_*_ed25519` keys are removed automatically.
+When the workspace is behind the active template version, the extension offers
+an **Update now** action after connecting and waits for the pod to come back.
 
 The VSIX bundles a small `poddy-connect` helper for Linux, macOS, and Windows.
-The SSH config uses it as `ProxyCommand`. The signed desktop ticket selects the
+It contains only the portal client; no VPN or overlay client is included. The
+SSH config uses it as `ProxyCommand`. The signed desktop ticket selects the
 transport:
 
 - **Portal WebSocket.** `poddy-connect --portal` opens an authenticated

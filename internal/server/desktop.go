@@ -35,15 +35,19 @@ type desktopClaims struct {
 }
 
 type desktopPayload struct {
-	API           string `json:"api"`
-	ConnectAPI    string `json:"connectApi,omitempty"`
-	ConnectTicket string `json:"connectTicket,omitempty"`
-	Transport     string `json:"transport,omitempty"`
-	Workspace     string `json:"workspace"`
-	User          string `json:"user"`
-	SSHHost       string `json:"sshHost"`
-	SSHPort       string `json:"sshPort"`
-	Ticket        string `json:"ticket"`
+	API                     string `json:"api"`
+	ConnectAPI              string `json:"connectApi,omitempty"`
+	ConnectTicket           string `json:"connectTicket,omitempty"`
+	Transport               string `json:"transport,omitempty"`
+	Workspace               string `json:"workspace"`
+	Template                string `json:"template,omitempty"`
+	TemplateVersion         string `json:"templateVersion,omitempty"`
+	TemplateActiveVersion   string `json:"templateActiveVersion,omitempty"`
+	TemplateUpdateAvailable bool   `json:"templateUpdateAvailable,omitempty"`
+	User                    string `json:"user"`
+	SSHHost                 string `json:"sshHost"`
+	SSHPort                 string `json:"sshPort"`
+	Ticket                  string `json:"ticket"`
 }
 
 func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
@@ -72,6 +76,10 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 	sshPort := s.SSHPort
 	owner := ""
 	admin := s.isAdmin(id, cfg)
+	templateName := ""
+	templateVersion := ""
+	templateActiveVersion := ""
+	templateUpdateAvailable := false
 	var regionCfg region.Config
 	if s.Regions != nil {
 		var info region.WorkspaceInfo
@@ -82,6 +90,10 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		owner = info.Owner
+		templateName = info.Template
+		templateVersion = info.TemplateVersion
+		templateActiveVersion = info.TemplateActiveVersion
+		templateUpdateAvailable = info.TemplateUpdateAvailable
 		if owner != "" && !strings.EqualFold(owner, ownerID(id.User)) {
 			if !admin {
 				http.Error(w, "workspace not found", http.StatusNotFound)
@@ -107,6 +119,12 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		owner = decision.Owner
+		if workspace, err := s.Workspaces.GetWorkspace(r.Context(), name); err == nil {
+			templateName = workspace.Template
+			templateVersion = workspace.TemplateVersion
+			templateActiveVersion = workspace.TemplateActiveVersion
+			templateUpdateAvailable = workspace.TemplateUpdateAvailable
+		}
 	}
 	s.syncOwnerSSHKeys(r.Context(), owner)
 	s.syncWorkspaceSSHKeys(r.Context(), name)
@@ -147,15 +165,19 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	payload, err := json.Marshal(desktopPayload{
-		API:           requestBaseURL(r),
-		ConnectAPI:    connectAPI,
-		ConnectTicket: connectTicket,
-		Transport:     transport,
-		Workspace:     name,
-		User:          desktopRemoteUser,
-		SSHHost:       sshHost,
-		SSHPort:       sshPort,
-		Ticket:        ticket,
+		API:                     requestBaseURL(r),
+		ConnectAPI:              connectAPI,
+		ConnectTicket:           connectTicket,
+		Transport:               transport,
+		Workspace:               name,
+		Template:                templateName,
+		TemplateVersion:         templateVersion,
+		TemplateActiveVersion:   templateActiveVersion,
+		TemplateUpdateAvailable: templateUpdateAvailable,
+		User:                    desktopRemoteUser,
+		SSHHost:                 sshHost,
+		SSHPort:                 sshPort,
+		Ticket:                  ticket,
 	})
 	if err != nil {
 		http.Error(w, "cannot create ticket", http.StatusInternalServerError)

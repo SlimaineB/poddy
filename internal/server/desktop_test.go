@@ -170,6 +170,43 @@ func TestDesktopPrefersPortalTransport(t *testing.T) {
 	}
 }
 
+func TestDesktopTemplateUpdate(t *testing.T) {
+	s := desktopTestServer(t)
+	s.Workspaces.Templates = versionedServerCatalog(t)
+	alice := sessionFor(t, s, auth.User{Username: "alice", Email: "alice@example.com"})
+
+	if rec := requestAs(t, s, alice, http.MethodPost, "/api/workspaces", map[string]any{"name": "alice-ws", "template": "base"}); rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := requestAs(t, s, alice, http.MethodPut, "/api/workspaces/alice-ws/template", map[string]any{"version": "1.0.0"}); rec.Code != http.StatusOK {
+		t.Fatalf("rollback = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	rec := requestAs(t, s, alice, http.MethodPost, "/api/workspaces/alice-ws/desktop", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("desktop = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	payload := decodeDesktopPayload(t, rec)
+	if !payload.TemplateUpdateAvailable || payload.TemplateVersion != "1.0.0" || payload.TemplateActiveVersion != "2.0.0" {
+		t.Fatalf("payload = %+v", payload)
+	}
+
+	rec = requestAs(t, s, nil, http.MethodPost, "/api/desktop/workspace/update", map[string]any{
+		"ticket":  payload.Ticket,
+		"version": "2.0.0",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("desktop update = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var workspace map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &workspace); err != nil {
+		t.Fatal(err)
+	}
+	if workspace["templateVersion"] != "2.0.0" {
+		t.Fatalf("workspace = %+v", workspace)
+	}
+}
+
 func TestDesktopEditorScheme(t *testing.T) {
 	s := desktopTestServer(t)
 	alice := sessionFor(t, s, auth.User{Username: "alice", Email: "alice@example.com"})

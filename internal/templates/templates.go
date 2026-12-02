@@ -78,6 +78,8 @@ type Info struct {
 type Catalog struct {
 	mu               sync.RWMutex
 	templates        map[string]*Template
+	versions         map[string]map[string]*Template
+	active           map[string]string
 	dir              string
 	imageRegistry    string
 	imageRegistryMap map[string]string
@@ -91,6 +93,9 @@ type Source struct {
 	Version  string
 	Template []byte
 	Pod      []byte
+	// Active marks the version served for new workspaces. When a template has
+	// a single version, Active may be false and that version is used.
+	Active bool
 }
 
 type Data struct {
@@ -123,15 +128,50 @@ func LoadSources(sources []Source) (*Catalog, error) {
 }
 
 func loadSources(dir string, sources []Source) (*Catalog, error) {
-	c := &Catalog{templates: map[string]*Template{}, dir: dir}
+	c := &Catalog{
+		templates: map[string]*Template{},
+		versions:  map[string]map[string]*Template{},
+		active:    map[string]string{},
+		dir:       dir,
+	}
 	if dir != "" {
 		if err := c.loadFS(os.DirFS(dir), "."); err != nil {
 			return nil, err
 		}
 	}
+
+	groups := map[string][]Source{}
+	order := make([]string, 0, len(sources))
 	for _, source := range sources {
-		if err := c.addTemplate(source.Name, source.Template, source.Pod, source.Version); err != nil {
-			return nil, err
+		if _, ok := groups[source.Name]; !ok {
+			order = append(order, source.Name)
+		}
+		groups[source.Name] = append(groups[source.Name], source)
+	}
+	for _, name := range order {
+		group := groups[name]
+		active := -1
+		for i, source := range group {
+			if !source.Active {
+				continue
+			}
+			if active != -1 {
+				return nil, fmt.Errorf("template %q has multiple active versions", name)
+			}
+			active = i
+		}
+		if active == -1 {
+			if len(group) != 1 {
+				return nil, fmt.Errorf("template %q has %d versions but none is active", name, len(group))
+			}
+			active = 0
+		}
+		for i, source := range group {
+			tmpl, err := c.parseTemplate(name, source.Template, source.Pod, source.Version)
+			if err != nil {
+				return nil, err
+			}
+			c.storeTemplate(tmpl, i == active)
 		}
 	}
 	return c, nil
@@ -189,15 +229,24 @@ func (c *Catalog) loadFlatTemplate(fsys fs.FS, root, name string) error {
 }
 
 func (c *Catalog) addTemplate(name string, data, pod []byte, version string) error {
+	t, err := c.parseTemplate(name, data, pod, version)
+	if err != nil {
+		return err
+	}
+	c.storeTemplate(t, true)
+	return nil
+}
+
+func (c *Catalog) parseTemplate(name string, data, pod []byte, version string) (*Template, error) {
 	var t Template
 	if err := yaml.Unmarshal(data, &t); err != nil {
-		return fmt.Errorf("%s: %w", name, err)
+		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 	if t.Name == "" {
 		t.Name = name
 	}
 	if t.Name != name {
-		return fmt.Errorf("%s: template name %q does not match key", name, t.Name)
+		return nil, fmt.Errorf("%s: template name %q does not match key", name, t.Name)
 	}
 	t.Pod = string(pod)
 	if version != "" {
@@ -209,10 +258,30 @@ func (c *Catalog) addTemplate(name string, data, pod []byte, version string) err
 	t.Links = links.Normalize(t.Links)
 	t.normalizeParameters()
 	if err := t.validate(); err != nil {
-		return fmt.Errorf("%s: %w", name, err)
+		return nil, fmt.Errorf("%s: %w", name, err)
 	}
-	c.templates[t.Name] = &t
-	return nil
+	return &t, nil
+}
+
+func (c *Catalog) storeTemplate(t *Template, active bool) {
+	if c.versions == nil {
+		c.versions = map[string]map[string]*Template{}
+	}
+	if c.versions[t.Name] == nil {
+		c.versions[t.Name] = map[string]*Template{}
+	}
+	c.versions[t.Name][t.Version] = t
+	if !active {
+		return
+	}
+	if c.templates == nil {
+		c.templates = map[string]*Template{}
+	}
+	if c.active == nil {
+		c.active = map[string]string{}
+	}
+	c.templates[t.Name] = t
+	c.active[t.Name] = t.Version
 }
 
 // Reload replaces the catalog with a freshly loaded copy. If loading fails, the
@@ -243,6 +312,8 @@ func (c *Catalog) ReloadSources(sources []Source) error {
 func (c *Catalog) swap(next *Catalog) {
 	c.mu.Lock()
 	c.templates = next.templates
+	c.versions = next.versions
+	c.active = next.active
 	c.dir = next.dir
 	onReload := c.onReload
 	c.mu.Unlock()

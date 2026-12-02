@@ -125,9 +125,10 @@ async function openTemplates() {
 }
 async function openAccess(template) {
   try {
-    const [access, teams] = await Promise.all([
+    const [access, teams, versions] = await Promise.all([
       api(`/api/templates/${encodeURIComponent(template.name)}/access`),
       api("/api/teams").catch(() => []),
+      api(`/api/templates/${encodeURIComponent(template.name)}/versions`).catch(() => []),
       loadDirectory(),
     ]);
     state.accessTemplate = template;
@@ -140,11 +141,43 @@ async function openAccess(template) {
     entryLists.owners.setReadOnly(!state.accessCanEditOwners);
     entryLists.users.setValues(access.users || []);
     renderAccessTeams(access.teams || []);
+    renderTemplateVersionHistory(versions);
     showView("template");
   } catch (err) {
     toast(err.message || "Failed to load template access.");
   }
 }
+function renderTemplateVersionHistory(versions) {
+  const previous = document.getElementById("template-version-history");
+  if (previous) previous.remove();
+  const list = Array.isArray(versions) ? versions : [];
+  if (!list.length) return;
+
+  const box = document.createElement("div");
+  box.id = "template-version-history";
+  box.className = "template-version-history";
+  const title = document.createElement("p");
+  title.className = "hint";
+  title.textContent = "Version history";
+  box.append(title);
+  const rows = document.createElement("div");
+  rows.className = "template-version-history-list";
+  for (const item of list) {
+    const row = document.createElement("div");
+    row.className = "template-version-history-row";
+    const label = document.createElement("span");
+    label.className = "mono";
+    label.textContent = item.version || "unversioned";
+    const state = document.createElement("span");
+    state.className = item.active ? "badge update" : "badge neutral";
+    state.textContent = item.active ? "active" : item.image || "";
+    row.append(label, state);
+    rows.append(row);
+  }
+  box.append(rows);
+  els.templateDetailDescription.after(box);
+}
+
 function renderAccessTeams(selected) {
   els.accessTeams.replaceChildren();
   if (!state.teams.length) {

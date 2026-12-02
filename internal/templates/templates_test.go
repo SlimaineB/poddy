@@ -305,6 +305,50 @@ func TestLoadSources(t *testing.T) {
 	}
 }
 
+func TestCatalogVersionHistory(t *testing.T) {
+	catalog, err := LoadSources([]Source{
+		{
+			Name:     "node",
+			Version:  "1.0.0",
+			Template: []byte("name: node\nimage: example/node:1.0.0\n"),
+			Pod:      []byte("apiVersion: v1\nkind: Pod\n"),
+		},
+		{
+			Name:     "node",
+			Version:  "2.0.0",
+			Template: []byte("name: node\nimage: example/node:2.0.0\n"),
+			Pod:      []byte("apiVersion: v1\nkind: Pod\n"),
+			Active:   true,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, err := catalog.ActiveVersion("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if active != "2.0.0" {
+		t.Fatalf("active version = %q", active)
+	}
+	versions, err := catalog.Versions("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(versions) != 2 || versions[0].Version != "2.0.0" || !versions[0].Active {
+		t.Fatalf("versions = %+v", versions)
+	}
+	if versions[1].Version != "1.0.0" || versions[1].Active {
+		t.Fatalf("versions = %+v", versions)
+	}
+	if _, err := catalog.GetVersion("node", "1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catalog.GetVersion("node", "3.0.0"); err == nil {
+		t.Fatal("expected unknown version error")
+	}
+}
+
 func TestParameterOptionsAndTypes(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, body string) {

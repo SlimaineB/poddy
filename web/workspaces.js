@@ -480,6 +480,13 @@ function renderCard(workspace) {
   template.innerHTML = `${icon("layers")}<span></span>`;
   template.querySelector("span").textContent = workspace.template || "default";
   metaRow.append(template);
+  if (workspace.templateUpdateAvailable) {
+    const update = document.createElement("span");
+    update.className = "badge update";
+    update.innerHTML = `${icon("sparkles")}<span>Update</span>`;
+    update.title = `Template version ${workspace.templateActiveVersion || "new"} is available.`;
+    metaRow.append(update);
+  }
 
   if (workspace.region) {
     const region = document.createElement("span");
@@ -851,6 +858,13 @@ function renderWorkspaceRow(workspace) {
   template.className = "badge neutral";
   template.textContent = workspace.template || "default";
   templateCell.append(template);
+  if (workspace.templateUpdateAvailable) {
+    const update = document.createElement("span");
+    update.className = "badge update";
+    update.textContent = "update";
+    update.title = `Template version ${workspace.templateActiveVersion || "new"} is available.`;
+    templateCell.append(" ", update);
+  }
 
   const ownerCell = document.createElement("td");
   ownerCell.className = "workspace-owner";
@@ -1599,6 +1613,9 @@ function renderDetails(ws) {
     els.detailList.append(detailRow("Region", ws.regionDisplayName || ws.region));
   }
   els.detailList.append(detailRow("Template", ws.template || "default"));
+  if (ws.template) {
+    els.detailList.append(detailRow("Version", templateVersionControl(ws)));
+  }
   if (ws.image) {
     els.detailList.append(detailRow("Image", ws.image, { mono: true }));
   }
@@ -1657,6 +1674,114 @@ function renderDetails(ws) {
   renderDetailQuota(ws.quota);
   renderAccessPanel(ws);
   renderScheduleForm(ws.schedule, canManageWorkspace(ws));
+}
+
+function templateVersionControl(ws) {
+  const box = document.createElement("div");
+  box.className = "template-version-control";
+
+  const current = document.createElement("div");
+  current.className = "template-version-current";
+  const version = document.createElement("span");
+  version.className = "mono";
+  version.textContent = ws.templateVersion || "unversioned";
+  current.append(version);
+  if (ws.templateUpdateAvailable) {
+    const badge = document.createElement("span");
+    badge.className = "badge update";
+    badge.textContent = `update available: ${ws.templateActiveVersion || "new"}`;
+    current.append(badge);
+  }
+  box.append(current);
+
+  const versions = Array.isArray(ws.templateVersions) ? ws.templateVersions : [];
+  if (versions.length && canManageWorkspace(ws) && (versions.length > 1 || ws.templateUpdateAvailable)) {
+    const controls = document.createElement("div");
+    controls.className = "template-version-controls";
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", "Template version");
+    for (const item of versions) {
+      const option = document.createElement("option");
+      option.value = item.version || "";
+      option.textContent = `${item.version || "unversioned"}${item.active ? " (active)" : ""}`;
+      option.selected = (item.version || "") === (ws.templateVersion || "");
+      select.append(option);
+    }
+    const apply = document.createElement("button");
+    apply.type = "button";
+    apply.className = "button small";
+    apply.textContent = "Apply version";
+    apply.disabled = select.value === (ws.templateVersion || "");
+    select.addEventListener("change", () => {
+      apply.disabled = select.value === (ws.templateVersion || "");
+    });
+    apply.addEventListener("click", () => updateWorkspaceTemplate(ws, select.value, apply));
+    controls.append(select, apply);
+    box.append(controls);
+  }
+
+  if (versions.length) {
+    const history = document.createElement("details");
+    history.className = "template-version-history";
+    const summary = document.createElement("summary");
+    summary.textContent = `History (${versions.length})`;
+    history.append(summary);
+    const list = document.createElement("div");
+    list.className = "template-version-history-list";
+    for (const item of versions) {
+      const row = document.createElement("div");
+      row.className = "template-version-history-row";
+      const label = document.createElement("span");
+      label.className = "mono";
+      label.textContent = item.version || "unversioned";
+      const state = document.createElement("span");
+      state.className = item.active ? "badge update" : "badge neutral";
+      state.textContent = item.active ? "active" : item.image || "";
+      row.append(label, state);
+      list.append(row);
+    }
+    history.append(list);
+    box.append(history);
+  }
+  return box;
+}
+
+async function updateWorkspaceTemplate(workspace, version, element) {
+  const target = version || "the active version";
+  const confirmed = await confirmAction({
+    title: "Apply template version",
+    message: workspace.phase === "Running"
+      ? `Restart ${workspace.name} on ${target}? The running pod will be recreated.`
+      : `Switch ${workspace.name} to ${target}?`,
+    confirmLabel: "Apply version",
+    danger: workspace.phase === "Running",
+  });
+  if (!confirmed) return;
+  const original = element ? element.innerHTML : "";
+  if (element) {
+    element.disabled = true;
+    element.setAttribute("aria-busy", "true");
+    element.innerHTML = `<span class="spinner small"></span>Applying`;
+  }
+  try {
+    await api(`/api/workspaces/${encodeURIComponent(workspace.name)}/template`, {
+      method: "PUT",
+      body: JSON.stringify({ version }),
+    });
+    toast(`Workspace ${workspace.name} template updated.`, "success");
+    await load({ silent: true });
+    if (state.detailWorkspace && state.detailWorkspace.name === workspace.name) {
+      await refreshDetails();
+    }
+  } catch (err) {
+    toast(err.message || "Failed to update template version.");
+  } finally {
+    if (element) {
+      element.disabled = false;
+      element.removeAttribute("aria-busy");
+      element.innerHTML = original;
+    }
+  }
 }
 
 function setDetailEnvironmentMessage(message) {

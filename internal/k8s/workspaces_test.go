@@ -51,6 +51,79 @@ func newTestManager() *Manager {
 	}
 }
 
+func versionedBaseCatalog(t *testing.T) *templates.Catalog {
+	t.Helper()
+	data, err := os.ReadFile("../templates/files/base/template.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod, err := os.ReadFile("../templates/files/base/pod.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replace := func(image string) []byte {
+		return []byte(strings.Replace(string(data), "image: ghcr.io/slimaineb/poddy-workspace-base:latest", "image: "+image, 1))
+	}
+	catalog, err := templates.LoadSources([]templates.Source{
+		{Name: "base", Version: "1.0.0", Template: replace("example/base:1"), Pod: pod},
+		{Name: "base", Version: "2.0.0", Template: replace("example/base:2"), Pod: pod, Active: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return catalog
+}
+
+func TestUpdateTemplateVersion(t *testing.T) {
+	m := newTestManager()
+	m.Templates = versionedBaseCatalog(t)
+	ctx := context.Background()
+
+	ws, err := m.Create(ctx, CreateRequest{Name: "app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws.TemplateVersion != "2.0.0" {
+		t.Fatalf("created version = %q", ws.TemplateVersion)
+	}
+
+	ws, err = m.UpdateTemplate(ctx, "app", "1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws.TemplateVersion != "1.0.0" || ws.TemplateActiveVersion != "2.0.0" || !ws.TemplateUpdateAvailable {
+		t.Fatalf("workspace after rollback = %+v", ws)
+	}
+	sts, err := m.GetStatefulSet(ctx, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if image := containerImage(podFromStatefulSet(sts), ContainerName); image != "example/base:1" {
+		t.Fatalf("rollback image = %q", image)
+	}
+
+	if _, err := m.Stop(ctx, "app"); err != nil {
+		t.Fatal(err)
+	}
+	ws, err = m.UpdateTemplate(ctx, "app", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws.TemplateVersion != "2.0.0" || ws.TemplateUpdateAvailable {
+		t.Fatalf("workspace after upgrade = %+v", ws)
+	}
+	sts, err = m.GetStatefulSet(ctx, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if image := containerImage(podFromStatefulSet(sts), ContainerName); image != "example/base:2" {
+		t.Fatalf("upgrade image = %q", image)
+	}
+	if statefulSetReplicas(sts) != 0 {
+		t.Fatalf("stopped workspace replicas = %d", statefulSetReplicas(sts))
+	}
+}
+
 func TestCreateWorkspace(t *testing.T) {
 	m := newTestManager()
 	ctx := context.Background()

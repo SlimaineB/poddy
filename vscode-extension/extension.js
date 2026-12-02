@@ -74,12 +74,42 @@ async function handleUri(context, uri) {
     if (err && err.cancelled) return;
     throw err;
   }
+  if (await maybeUpdateTemplate(payload)) {
+    await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `Poddy: reconnecting to ${payload.workspace}` },
+      (_progress, token) => waitForSSH(alias, token)
+    );
+  }
   await pinRemotePlatform(alias);
 
   const remote = vscode.Uri.parse(`vscode-remote://ssh-remote+${alias}/home/dev`);
   await vscode.commands.executeCommand("vscode.openFolder", remote, {
     forceNewWindow: true,
   });
+}
+
+async function maybeUpdateTemplate(payload) {
+  if (!payload.templateUpdateAvailable || !payload.templateActiveVersion) return false;
+  const version = payload.templateActiveVersion;
+  const choice = await vscode.window.showInformationMessage(
+    `Poddy: template version ${version} is available for ${payload.workspace}.`,
+    "Update now",
+    "Later"
+  );
+  if (choice !== "Update now") return false;
+  try {
+    await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `Poddy: updating ${payload.workspace}` },
+      () => postJSON(`${payload.api.replace(/\/$/, "")}/api/desktop/workspace/update`, {
+        ticket: payload.ticket,
+        version,
+      })
+    );
+    return true;
+  } catch (err) {
+    vscode.window.showWarningMessage(`Poddy: could not update the workspace: ${err.message || err}`);
+    return false;
+  }
 }
 
 function sshDir() {

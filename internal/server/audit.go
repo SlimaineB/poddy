@@ -97,6 +97,8 @@ func auditRoute(r *http.Request) (string, string) {
 		return "workspace.start", "workspace"
 	case "POST /api/workspaces/{name}/restart":
 		return "workspace.restart", "workspace"
+	case "PUT /api/workspaces/{name}/template":
+		return "workspace.template.update", "workspace"
 	case "PUT /api/workspaces/{name}/schedule":
 		return "workspace.schedule.update", "workspace"
 	case "PUT /api/workspaces/{name}/ports/{port}/share":
@@ -129,6 +131,8 @@ func auditRoute(r *http.Request) (string, string) {
 		return "workspace.gateway.open", "workspace"
 	case "POST /api/workspaces/{name}/desktop":
 		return "workspace.desktop.open", "workspace"
+	case "POST /api/desktop/workspace/update":
+		return "workspace.template.update", "workspace"
 	case "PUT /api/templates/{name}/access":
 		return "template.access.update", "template"
 	case "PUT /api/teams/{name}":

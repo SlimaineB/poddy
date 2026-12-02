@@ -8383,3 +8383,63 @@ body {
   outline: none;
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
+
+.badge.update {
+  border-color: rgba(37, 99, 235, 0.25);
+  background: rgba(37, 99, 235, 0.1);
+  color: #1d4ed8;
+}
+
+.template-version-control {
+  display: grid;
+  gap: 8px;
+}
+
+.template-version-current {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.template-version-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.template-version-controls select {
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+}
+
+.template-version-history {
+  font-size: 12.5px;
+}
+
+.template-version-history summary {
+  cursor: pointer;
+  color: var(--text-muted);
+}
+
+.template-version-history-list {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.template-version-history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}

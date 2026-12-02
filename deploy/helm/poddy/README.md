@@ -272,7 +272,7 @@ data:
               value: development
 ```
 
-The portal watches these ConfigMaps in `workspaceNamespace` and reloads without restarting. `pod.yaml` is a partial overlay: poddy merges it over the internal pod defaults, so templates only declare what they customize. Keep several versions with `poddy.io/template-version` and mark exactly one `poddy.io/template-active=true`; rollback is a label change. See [the template contract](https://slimaineb.github.io/poddy/templates/#versioning-and-rollback) for the full contract.
+The portal watches these ConfigMaps in `workspaceNamespace` and reloads without restarting. `pod.yaml` is a partial overlay: poddy merges it over the internal pod defaults, so templates only declare what they customize. Keep several versions with `poddy.io/template-version` and mark exactly one `poddy.io/template-active=true`; changing the active version affects new workspaces, while existing workspaces can be upgraded or rolled back from their **Version** row. See [the template contract](https://slimaineb.github.io/poddy/templates/#versioning-and-rollback) for the full contract.
 
 ## OIDC / SSO
 

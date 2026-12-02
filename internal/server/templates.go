@@ -50,3 +50,31 @@ func (s *Server) templates(w http.ResponseWriter, r *http.Request) {
 	page, perPage := pageRequest(r)
 	writeJSON(w, http.StatusOK, paginateResult(out, page, perPage))
 }
+
+func (s *Server) templateVersions(w http.ResponseWriter, r *http.Request) {
+	if s.Workspaces == nil || s.Workspaces.Templates == nil {
+		http.Error(w, "template not found", http.StatusNotFound)
+		return
+	}
+	name := r.PathValue("name")
+	id, ok := s.currentIdentity(r)
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	cfg, err := s.loadRBAC(r)
+	if err != nil {
+		http.Error(w, "rbac: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if !s.isAdmin(id, cfg) && !cfg.CanUse(name, rbacIdentity(id.User)) {
+		http.Error(w, "template not found", http.StatusNotFound)
+		return
+	}
+	versions, err := s.Workspaces.Templates.Versions(name)
+	if err != nil {
+		http.Error(w, "template not found", http.StatusNotFound)
+		return
+	}
+	writeJSON(w, http.StatusOK, versions)
+}

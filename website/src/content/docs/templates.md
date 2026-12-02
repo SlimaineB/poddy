@@ -308,7 +308,7 @@ Rules:
 
 - One active version per template. The portal rejects multiple active versions or multiple versions with none active, keeping the previous catalog.
 - A single unversioned ConfigMap per template still works, so existing deployments keep working.
-- The active version is shown in the Templates page; search also matches the version.
+- The Templates page shows the version history and marks the active version; search also matches the version.
 - Rollback does not need a portal restart.
 
 Rollback with the Helm chart: keep both versions under `templates.<name>.versions`, then change `active`:
@@ -325,7 +325,19 @@ kubectl -n poddy-workspaces label configmap node-1.0.0 poddy.io/template-active=
 kubectl -n poddy-workspaces label configmap node-2.0.0 poddy.io/template-active-
 ```
 
-The portal picks up the change through the watch. Old ConfigMaps can stay for history or be deleted once no longer needed. Workspaces already created keep their rendered spec; new workspaces use the active version.
+The portal picks up the change through the watch. Old ConfigMaps can stay for history or be deleted once no longer needed. Existing workspaces keep their rendered spec until you upgrade or roll them back from the workspace **Version** row.
+
+### Workspace upgrades and rollback
+
+Open a workspace and use the **Version** row:
+
+- The current version, the active version, and the full version history are shown.
+- **Apply version** upgrades or rolls back that workspace to any version still present in the catalog.
+- Parameters that no longer exist in the target version are dropped; missing required parameters fail the update instead of creating a broken workspace.
+- Storage, owner, apps, schedule, and portal URL are preserved.
+- A running workspace is recreated automatically; a stopped workspace is updated in place and keeps its volume.
+
+The VS Code extension also reads the version from the connection payload. When the workspace is behind the active version, it shows an **Update now** notification after connecting and applies the update before opening the folder.
 
 ### Operator checklist
 

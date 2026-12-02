@@ -27,20 +27,21 @@ func toWorkspace(pod *corev1.Pod) Workspace {
 	}
 	cpu, memory := resourceRequests(pod.Spec)
 	return Workspace{
-		Name:          pod.Labels[labelWorkspace],
-		Template:      pod.Labels[labelTemplate],
-		Phase:         phase,
-		Image:         containerImage(pod, ContainerName),
-		Owner:         Owner(pod),
-		Persistent:    hasPVC(pod),
-		BrowserVSCode: hasContainer(pod, BrowserVSCodeContainer),
-		JupyterLab:    hasContainer(pod, JupyterLabContainer),
-		Apps:          appsFromAnnotations(pod.Annotations),
-		CPU:           quantityString(cpu),
-		Memory:        quantityString(memory),
-		Storage:       storageFromPod(pod),
-		CreatedAt:     pod.CreationTimestamp.Time,
-		Schedule:      scheduleFromPod(pod),
+		Name:            pod.Labels[labelWorkspace],
+		Template:        pod.Labels[labelTemplate],
+		TemplateVersion: pod.Annotations[annotationTemplateVersion],
+		Phase:           phase,
+		Image:           containerImage(pod, ContainerName),
+		Owner:           Owner(pod),
+		Persistent:      hasPVC(pod),
+		BrowserVSCode:   hasContainer(pod, BrowserVSCodeContainer),
+		JupyterLab:      hasContainer(pod, JupyterLabContainer),
+		Apps:            appsFromAnnotations(pod.Annotations),
+		CPU:             quantityString(cpu),
+		Memory:          quantityString(memory),
+		Storage:         storageFromPod(pod),
+		CreatedAt:       pod.CreationTimestamp.Time,
+		Schedule:        scheduleFromPod(pod),
 	}
 }
 
@@ -66,6 +67,7 @@ func workspaceFromState(state WorkspaceState, phase string) Workspace {
 	return Workspace{
 		Name:              state.Name,
 		Template:          state.Template,
+		TemplateVersion:   state.TemplateVersion,
 		Phase:             phase,
 		Image:             state.Image,
 		Owner:             state.Owner,

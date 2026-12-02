@@ -76,21 +76,24 @@ var (
 )
 
 type Workspace struct {
-	Name          string    `json:"name"`
-	Template      string    `json:"template"`
-	Phase         string    `json:"phase"`
-	Image         string    `json:"image"`
-	Owner         string    `json:"owner,omitempty"`
-	Persistent    bool      `json:"persistent"`
-	BrowserVSCode bool      `json:"browserVSCode,omitempty"`
-	JupyterLab    bool      `json:"jupyterLab,omitempty"`
-	Apps          []string  `json:"apps"`
-	CPU           string    `json:"cpu,omitempty"`
-	Memory        string    `json:"memory,omitempty"`
-	Storage       string    `json:"storage,omitempty"`
-	Region        string    `json:"region,omitempty"`
-	CreatedAt     time.Time `json:"createdAt"`
-	Schedule      *Schedule `json:"schedule,omitempty"`
+	Name                    string    `json:"name"`
+	Template                string    `json:"template"`
+	TemplateVersion         string    `json:"templateVersion,omitempty"`
+	TemplateActiveVersion   string    `json:"templateActiveVersion,omitempty"`
+	TemplateUpdateAvailable bool      `json:"templateUpdateAvailable,omitempty"`
+	Phase                   string    `json:"phase"`
+	Image                   string    `json:"image"`
+	Owner                   string    `json:"owner,omitempty"`
+	Persistent              bool      `json:"persistent"`
+	BrowserVSCode           bool      `json:"browserVSCode,omitempty"`
+	JupyterLab              bool      `json:"jupyterLab,omitempty"`
+	Apps                    []string  `json:"apps"`
+	CPU                     string    `json:"cpu,omitempty"`
+	Memory                  string    `json:"memory,omitempty"`
+	Storage                 string    `json:"storage,omitempty"`
+	Region                  string    `json:"region,omitempty"`
+	CreatedAt               time.Time `json:"createdAt"`
+	Schedule                *Schedule `json:"schedule,omitempty"`
 	// Access is filled by the portal for the requesting user. It carries
 	// presence and owner-approval state; it is never stored on the pod.
 	Access *WorkspaceAccess `json:"access,omitempty"`
@@ -256,7 +259,7 @@ func (m *Manager) listCached() ([]Workspace, error) {
 	if err != nil {
 		return nil, err
 	}
-	return assembleWorkspaces(statefulSets, pods, claims), nil
+	return m.enrichTemplateVersions(assembleWorkspaces(statefulSets, pods, claims)), nil
 }
 
 func (m *Manager) listAPI(ctx context.Context) ([]Workspace, error) {
@@ -291,7 +294,30 @@ func (m *Manager) listAPI(ctx context.Context) ([]Workspace, error) {
 	for i := range claims.Items {
 		claimPointers = append(claimPointers, &claims.Items[i])
 	}
-	return assembleWorkspaces(stsPointers, podPointers, claimPointers), nil
+	return m.enrichTemplateVersions(assembleWorkspaces(stsPointers, podPointers, claimPointers)), nil
+}
+
+func (m *Manager) enrichTemplateVersion(workspace Workspace) Workspace {
+	list := m.enrichTemplateVersions([]Workspace{workspace})
+	return list[0]
+}
+
+func (m *Manager) enrichTemplateVersions(list []Workspace) []Workspace {
+	if m.Templates == nil {
+		return list
+	}
+	for i := range list {
+		if list[i].Template == "" {
+			continue
+		}
+		active, err := m.Templates.ActiveVersion(list[i].Template)
+		if err != nil {
+			continue
+		}
+		list[i].TemplateActiveVersion = active
+		list[i].TemplateUpdateAvailable = list[i].TemplateVersion != active
+	}
+	return list
 }
 
 func assembleWorkspaces(statefulSets []*appsv1.StatefulSet, pods []*corev1.Pod, claims []*corev1.PersistentVolumeClaim) []Workspace {
@@ -469,7 +495,7 @@ func (m *Manager) GetWorkspacePod(ctx context.Context, name string) (Workspace, 
 		}
 		workspace.Phase = phaseForStatefulSet(sts, runningPod)
 		workspace.StoppedBySchedule = sts.Annotations[annotationStoppedBySchedule] == "true"
-		return workspace, pod, nil
+		return m.enrichTemplateVersion(workspace), pod, nil
 	} else if !apierrors.IsNotFound(err) {
 		return Workspace{}, nil, err
 	}
@@ -484,9 +510,9 @@ func (m *Manager) GetWorkspacePod(ctx context.Context, name string) (Workspace, 
 		if err != nil {
 			return Workspace{}, nil, err
 		}
-		return workspaceFromState(state, "Stopped"), nil, nil
+		return m.enrichTemplateVersion(workspaceFromState(state, "Stopped")), nil, nil
 	}
-	return toWorkspace(pod), pod, nil
+	return m.enrichTemplateVersion(toWorkspace(pod)), pod, nil
 }
 
 type resolvedCreate struct {
@@ -514,7 +540,10 @@ func (m *Manager) resolveCreate(req CreateRequest) (resolvedCreate, error) {
 	if err != nil {
 		return resolvedCreate{}, err
 	}
+	return m.resolveTemplate(req, templateName, tmpl)
+}
 
+func (m *Manager) resolveTemplate(req CreateRequest, templateName string, tmpl *templates.Template) (resolvedCreate, error) {
 	params, err := tmpl.Resolve(req.Parameters)
 	if err != nil {
 		return resolvedCreate{}, err

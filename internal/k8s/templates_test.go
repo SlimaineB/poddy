@@ -64,7 +64,7 @@ func templateConfigMap(name, templateName, version string, active bool) corev1.C
 	}
 }
 
-func TestTemplateSourcesSelectActiveVersion(t *testing.T) {
+func TestTemplateSourcesIncludeAllVersions(t *testing.T) {
 	configMaps := []corev1.ConfigMap{
 		templateConfigMap("node-1", "node", "1.0.0", false),
 		templateConfigMap("node-2", "node", "2.0.0", true),
@@ -74,14 +74,17 @@ func TestTemplateSourcesSelectActiveVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sources) != 2 {
+	if len(sources) != 3 {
 		t.Fatalf("sources = %+v", sources)
 	}
-	if sources[0].Name != "go" || sources[0].Version != "1.0.0" {
+	if sources[0].Name != "go" || sources[0].Version != "1.0.0" || sources[0].Active {
 		t.Fatalf("go source = %+v", sources[0])
 	}
-	if sources[1].Name != "node" || sources[1].Version != "2.0.0" {
-		t.Fatalf("node source = %+v", sources[1])
+	if sources[1].Name != "node" || sources[1].Version != "1.0.0" || sources[1].Active {
+		t.Fatalf("node 1.0.0 source = %+v", sources[1])
+	}
+	if sources[2].Name != "node" || sources[2].Version != "2.0.0" || !sources[2].Active {
+		t.Fatalf("node 2.0.0 source = %+v", sources[2])
 	}
 }
 
