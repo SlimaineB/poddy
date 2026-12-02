@@ -27,6 +27,9 @@ EBS and EFS storage, see [Amazon EKS with ALB, EBS, and EFS](eks.md).
 - Container registry access for custom images (published GHCR images are available)
 - Ingress controller (nginx, traefik, etc.) for HTTPS
 - Optional: LoadBalancer for SSH (or use Ingress TCP)
+- Optional: GPU nodes and a device plugin for GPU workspaces. The built-in
+  templates request `nvidia.com/gpu`; other vendors can use their own resource
+  name in `pod.yaml`.
 - PostgreSQL 13+ for the [control plane, audit log, and environment secrets](postgres-schema.md)
 
 ### 1. Use the published image
@@ -629,10 +632,12 @@ namespace must allow privileged pods (for example Pod Security Admission
 and scrape it through Prometheus.
 
 When `monitoring.egress.enabled` and `monitoring.prometheus.url` are set, the
-workspace detail panel also shows an **External access** section. It lists the
-top network endpoints and buckets seen in the selected window, plus NFS/EFS/S3
-mount metadata. The portal queries Prometheus server-side; it does not expose
-arbitrary PromQL to the browser.
+workspace detail panel also shows an **External access** section. It summarizes
+total traffic, inbound/outbound volume, endpoints, S3 buckets, and storage
+mounts for the selected window. Traffic is aggregated by service and bucket,
+with endpoint-level detail available on demand, plus NFS/EFS/S3 mount metadata.
+The portal queries Prometheus server-side; it does not expose arbitrary PromQL
+to the browser.
 
 ## SSH configuration
 

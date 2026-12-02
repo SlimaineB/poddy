@@ -124,6 +124,59 @@ func TestUpdateTemplateVersion(t *testing.T) {
 	}
 }
 
+func TestUpdateParameters(t *testing.T) {
+	m := newTestManager()
+	ctx := context.Background()
+
+	ws, err := m.Create(ctx, CreateRequest{Name: "app", Parameters: map[string]string{"gpu": "1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws.GPU != "1" {
+		t.Fatalf("created GPU = %q", ws.GPU)
+	}
+
+	checked := false
+	ws, err = m.UpdateParameters(ctx, "app", map[string]string{"gpu": "2"}, func(usage ResourceUsage) error {
+		checked = true
+		if usage.GPU.Cmp(resource.MustParse("2")) != 0 {
+			return fmt.Errorf("quota GPU = %s", usage.GPU.String())
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !checked {
+		t.Fatal("quota callback was not called")
+	}
+	if ws.GPU != "2" {
+		t.Fatalf("updated GPU = %q", ws.GPU)
+	}
+	sts, err := m.GetStatefulSet(ctx, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	container := containerByName(podFromStatefulSet(sts), ContainerName)
+	if container == nil {
+		t.Fatal("workspace container not found")
+	}
+	limit := container.Resources.Limits[corev1.ResourceName("nvidia.com/gpu")]
+	if limit.Cmp(resource.MustParse("2")) != 0 {
+		t.Fatalf("GPU limit = %s", limit.String())
+	}
+	if !strings.Contains(sts.Annotations[annotationParameters], `"gpu":"2"`) {
+		t.Fatalf("parameters annotation = %q", sts.Annotations[annotationParameters])
+	}
+
+	if _, err := m.UpdateParameters(ctx, "app", map[string]string{"missing": "1"}, nil); err == nil {
+		t.Fatal("unknown parameter was accepted")
+	}
+	if _, err := m.UpdateParameters(ctx, "app", map[string]string{"storage": "20Gi"}, nil); err == nil {
+		t.Fatal("immutable parameter was accepted")
+	}
+}
+
 func TestCreateWorkspace(t *testing.T) {
 	m := newTestManager()
 	ctx := context.Background()

@@ -56,11 +56,78 @@ func (s *Server) quotaGuard(ctx context.Context, id *identity, cfg rbac.Config) 
 		projected.CPU.Add(usage.CPU)
 		projected.Memory.Add(usage.Memory)
 		projected.Storage.Add(usage.Storage)
+		projected.GPU.Add(usage.GPU)
 		if err := limit.Check(projected); err != nil {
 			return &quotaExceededError{err: err}
 		}
 		return nil
 	}, nil
+}
+
+func (s *Server) quotaGuardUpdate(ctx context.Context, id *identity, cfg rbac.Config, current k8s.ResourceUsage) (func(k8s.ResourceUsage) error, error) {
+	if s.RegionMode || s.RBAC == nil || s.isAdmin(id, cfg) || s.Quota == nil {
+		return nil, nil
+	}
+	limit, err := quota.Effective(ctx, s.Quota, cfg, rbacIdentity(id.User))
+	if err != nil {
+		return nil, err
+	}
+	if limit.IsZero() {
+		return nil, nil
+	}
+	usage, err := s.workspaceUsage(ctx, id, cfg)
+	if err != nil {
+		return nil, err
+	}
+	projected := usage
+	subtractQuotaQuantity(&projected.CPU, current.CPU)
+	subtractQuotaQuantity(&projected.Memory, current.Memory)
+	subtractQuotaQuantity(&projected.Storage, current.Storage)
+	subtractQuotaQuantity(&projected.GPU, current.GPU)
+	return func(next k8s.ResourceUsage) error {
+		candidate := projected
+		candidate.CPU.Add(next.CPU)
+		candidate.Memory.Add(next.Memory)
+		candidate.Storage.Add(next.Storage)
+		candidate.GPU.Add(next.GPU)
+		if err := limit.Check(candidate); err != nil {
+			return &quotaExceededError{err: err}
+		}
+		return nil
+	}, nil
+}
+
+func subtractQuotaQuantity(target *resource.Quantity, value resource.Quantity) {
+	target.Sub(value)
+	if target.Sign() < 0 {
+		*target = resource.Quantity{}
+	}
+}
+
+func resourceUsageFromWorkspace(workspace k8s.Workspace) (k8s.ResourceUsage, error) {
+	var usage k8s.ResourceUsage
+	fields := []struct {
+		name   string
+		value  string
+		target *resource.Quantity
+	}{
+		{"CPU", workspace.CPU, &usage.CPU},
+		{"memory", workspace.Memory, &usage.Memory},
+		{"storage", workspace.Storage, &usage.Storage},
+		{"GPU", workspace.GPU, &usage.GPU},
+	}
+	for _, field := range fields {
+		value := strings.TrimSpace(field.value)
+		if value == "" {
+			continue
+		}
+		quantity, err := resource.ParseQuantity(value)
+		if err != nil {
+			return k8s.ResourceUsage{}, fmt.Errorf("workspace %q %s: %w", workspace.Name, field.name, err)
+		}
+		field.target.Add(quantity)
+	}
+	return usage, nil
 }
 
 func (s *Server) workspaceUsage(ctx context.Context, id *identity, cfg rbac.Config) (rbac.Usage, error) {
@@ -95,6 +162,9 @@ func usageFromWorkspaces(list []k8s.Workspace) (rbac.Usage, error) {
 		if err := addQuotaQuantity(&usage.Storage, workspace.Storage); err != nil {
 			return rbac.Usage{}, fmt.Errorf("workspace %q storage: %w", workspace.Name, err)
 		}
+		if err := addQuotaQuantity(&usage.GPU, workspace.GPU); err != nil {
+			return rbac.Usage{}, fmt.Errorf("workspace %q GPU: %w", workspace.Name, err)
+		}
 	}
 	return usage, nil
 }
@@ -122,6 +192,7 @@ type quotaUsageInfo struct {
 	CPU        string `json:"cpu,omitempty"`
 	Memory     string `json:"memory,omitempty"`
 	Storage    string `json:"storage,omitempty"`
+	GPU        string `json:"gpu,omitempty"`
 }
 
 type userQuotaDetails struct {
@@ -139,6 +210,7 @@ type workspaceQuotaUsage struct {
 	CPU     string `json:"cpu,omitempty"`
 	Memory  string `json:"memory,omitempty"`
 	Storage string `json:"storage,omitempty"`
+	GPU     string `json:"gpu,omitempty"`
 }
 
 type workspaceQuotaInfo struct {
@@ -151,7 +223,7 @@ type workspaceQuotaInfo struct {
 
 // workspaceQuota resolves the owner's effective quota, usage, and the source of
 // each limit. The viewer must already be authorized for the workspace.
-func (s *Server) workspaceQuota(ctx context.Context, viewer *identity, cfg rbac.Config, owner, cpu, memory, storage string) (*workspaceQuotaInfo, error) {
+func (s *Server) workspaceQuota(ctx context.Context, viewer *identity, cfg rbac.Config, owner, cpu, memory, storage, gpu string) (*workspaceQuotaInfo, error) {
 	if s.Quota == nil {
 		return nil, nil
 	}
@@ -181,7 +253,7 @@ func (s *Server) workspaceQuota(ctx context.Context, viewer *identity, cfg rbac.
 		Owner:     owner,
 		Effective: effective,
 		Usage:     usageInfo(usage),
-		Workspace: workspaceQuotaUsage{CPU: cpu, Memory: memory, Storage: storage},
+		Workspace: workspaceQuotaUsage{CPU: cpu, Memory: memory, Storage: storage, GPU: gpu},
 		Sources:   quotaSources(cfg, identity, owner, userQuotas, teamQuotas, effective),
 	}, nil
 }
@@ -191,13 +263,13 @@ func quotaSources(cfg rbac.Config, id rbac.Identity, owner string, userQuotas, t
 	user, hasUser := (rbac.Config{UserQuotas: userQuotas}).UserQuota(id)
 	user.Normalize()
 	if hasUser {
-		for _, field := range []string{"maxWorkspaces", "maxBackups", "cpu", "memory", "storage"} {
+		for _, field := range []string{"maxWorkspaces", "maxBackups", "cpu", "memory", "storage", "gpu"} {
 			if quotaFieldSet(user, field) {
 				out[field] = quotaSourceInfo{Scope: "user", Target: owner}
 			}
 		}
 	}
-	for _, field := range []string{"maxWorkspaces", "maxBackups", "cpu", "memory", "storage"} {
+	for _, field := range []string{"maxWorkspaces", "maxBackups", "cpu", "memory", "storage", "gpu"} {
 		if _, ok := out[field]; ok || !quotaFieldSet(effective, field) {
 			continue
 		}
@@ -233,6 +305,8 @@ func quotaFieldSet(quota rbac.Quota, field string) bool {
 		return strings.TrimSpace(quota.Memory) != ""
 	case "storage":
 		return strings.TrimSpace(quota.Storage) != ""
+	case "gpu":
+		return strings.TrimSpace(quota.GPU) != ""
 	default:
 		return false
 	}
@@ -244,7 +318,7 @@ func quotaFieldEqual(left, right rbac.Quota, field string) bool {
 		return left.MaxWorkspaces != nil && right.MaxWorkspaces != nil && *left.MaxWorkspaces == *right.MaxWorkspaces
 	case "maxBackups":
 		return left.MaxBackups != nil && right.MaxBackups != nil && *left.MaxBackups == *right.MaxBackups
-	case "cpu", "memory", "storage":
+	case "cpu", "memory", "storage", "gpu":
 		var leftValue, rightValue string
 		switch field {
 		case "cpu":
@@ -253,6 +327,8 @@ func quotaFieldEqual(left, right rbac.Quota, field string) bool {
 			leftValue, rightValue = left.Memory, right.Memory
 		case "storage":
 			leftValue, rightValue = left.Storage, right.Storage
+		case "gpu":
+			leftValue, rightValue = left.GPU, right.GPU
 		}
 		leftValue, rightValue = strings.TrimSpace(leftValue), strings.TrimSpace(rightValue)
 		if leftValue == "" || rightValue == "" {
@@ -278,6 +354,7 @@ func usageInfo(usage rbac.Usage) quotaUsageInfo {
 		CPU:        usage.CPU.String(),
 		Memory:     usage.Memory.String(),
 		Storage:    usage.Storage.String(),
+		GPU:        usage.GPU.String(),
 	}
 }
 

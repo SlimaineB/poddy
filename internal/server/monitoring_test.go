@@ -254,6 +254,12 @@ func TestWorkspaceEgressEndpoint(t *testing.T) {
 	if egress.Network[0].Bucket != "app" || egress.Network[0].Bytes != 2048 || egress.Network[0].Connections != 2 {
 		t.Fatalf("network = %+v", egress.Network[0])
 	}
+	if egress.Summary.Bytes != 2048 || egress.Summary.Buckets != 1 || egress.Summary.Mounts != 1 {
+		t.Fatalf("summary = %+v", egress.Summary)
+	}
+	if len(egress.Groups) != 1 || egress.Groups[0].Bucket != "app" || egress.Groups[0].Bytes != 2048 {
+		t.Fatalf("groups = %+v", egress.Groups)
+	}
 
 	rec = request(t, s, http.MethodGet, "/api/workspaces/app/monitoring/egress?range=0s", nil)
 	if rec.Code != http.StatusBadRequest {

@@ -94,6 +94,7 @@ els.scheduleEnabled.addEventListener("change", () => syncScheduleFields(els.crea
 els.detailScheduleEnabled.addEventListener("change", () => syncScheduleFields(els.detailScheduleForm, els.detailScheduleEnabled.checked));
 els.detailScheduleForm.addEventListener("submit", saveSchedule);
 els.detailIdleForm.addEventListener("submit", saveIdleTimeout);
+els.detailParametersForm.addEventListener("submit", saveWorkspaceParameters);
 els.detailIdleKeep.addEventListener("click", toggleKeepRunning);
 
 els.createForm.addEventListener("submit", async (event) => {

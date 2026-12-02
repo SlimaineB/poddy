@@ -105,7 +105,7 @@ pods workspace `poddy-*-0` pour ne pas compter le portail ou le bastion.
 |---------|-------|-------|
 | GET | `/api/workspaces/{name}/metrics` | owner ou admin |
 | GET | `/api/workspaces/{name}/metrics/history?range=1h` | owner ou admin |
-| GET | `/api/workspaces/{name}/monitoring/egress?range=1h` | owner ou admin |
+| GET | `/api/workspaces/{name}/monitoring/egress?range=1h` | owner ou admin, agrégé par service/bucket |
 | GET | `/api/monitoring/overview` | admin + `monitoring.global` |
 | GET | `/api/monitoring/history?range=1h` | admin + `monitoring.global` |
 

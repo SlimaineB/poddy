@@ -10,6 +10,7 @@ function quotaInputs(scope) {
       cpu: els.teamQuotaCPU,
       memory: els.teamQuotaMemory,
       storage: els.teamQuotaStorage,
+      gpu: els.teamQuotaGPU,
     };
   }
   return {
@@ -18,6 +19,7 @@ function quotaInputs(scope) {
     cpu: els.quotaCPU,
     memory: els.quotaMemory,
     storage: els.quotaStorage,
+    gpu: els.quotaGPU,
   };
 }
 
@@ -73,6 +75,14 @@ function readQuota(scope) {
     const value = combineQuotaValue(inputs[key].value, units[key]?.value, key);
     if (value) quota[key] = value;
   }
+  const gpu = String(inputs.gpu?.value || "").trim();
+  if (gpu) {
+    const value = Number(gpu);
+    if (!Number.isInteger(value) || value < 0) {
+      throw new Error("GPU must be a non-negative whole number.");
+    }
+    quota.gpu = String(value);
+  }
   return quota;
 }
 
@@ -86,6 +96,7 @@ function setQuotaInputs(scope, quota) {
     inputs[key].value = parts.value;
     if (units[key]) units[key].value = parts.unit;
   }
+  if (inputs.gpu) inputs.gpu.value = quota?.gpu ?? "";
   if (scope === "team") renderTeamQuotaPreview();
 }
 
@@ -106,6 +117,7 @@ function quotaSummary(quota) {
   if (quota.cpu) parts.push(`${quota.cpu} CPU`);
   if (quota.memory) parts.push(`${quota.memory} memory`);
   if (quota.storage) parts.push(`${quota.storage} storage`);
+  if (quota.gpu) parts.push(`${quota.gpu} GPU`);
   return parts.join(" · ");
 }
 
@@ -128,6 +140,12 @@ function previewQuota(scope) {
   for (const key of ["cpu", "memory", "storage"]) {
     const value = combineQuotaValue(inputs[key].value, units[key]?.value, key);
     if (value) quota[key] = value;
+  }
+  const gpu = String(inputs.gpu?.value || "").trim();
+  if (gpu) {
+    const value = Number(gpu);
+    if (Number.isInteger(value) && value >= 0) quota.gpu = String(value);
+    else invalid = true;
   }
   return { quota, invalid };
 }
@@ -157,6 +175,7 @@ function quotaChips(quota, emptyLabel = "Unlimited") {
   if (quota?.cpu) values.push(["CPU", String(quota.cpu)]);
   if (quota?.memory) values.push(["Memory", String(quota.memory)]);
   if (quota?.storage) values.push(["Storage", String(quota.storage)]);
+  if (quota?.gpu) values.push(["GPU", String(quota.gpu)]);
   if (!values.length) {
     const empty = document.createElement("span");
     empty.className = "quota-chip empty";
@@ -251,7 +270,7 @@ function renderUserQuotaMeters() {
   }
   const override = previewQuota("user").quota;
   const effective = { ...(details.effective || {}) };
-  for (const key of ["maxWorkspaces", "maxBackups", "cpu", "memory", "storage"]) {
+  for (const key of ["maxWorkspaces", "maxBackups", "cpu", "memory", "storage", "gpu"]) {
     if (override[key] !== undefined) effective[key] = override[key];
   }
   const usage = details.usage || {};
@@ -260,6 +279,7 @@ function renderUserQuotaMeters() {
     ["CPU", usage.cpu || "0", effective.cpu, "cpu"],
     ["Memory", usage.memory || "0", effective.memory, "memory"],
     ["Storage", usage.storage || "0", effective.storage, "storage"],
+    ["GPU", usage.gpu || "0", effective.gpu, "gpu"],
   ];
   els.quotaMeters.replaceChildren(...metrics.map(([label, used, limit, kind]) => quotaMeterCard(label, used, limit, kind)));
 }
@@ -364,7 +384,7 @@ function openUserQuota(user, entry) {
 function usageSummary(usage) {
   if (!usage) return "";
   const parts = [`${usage.workspaces} workspace${usage.workspaces === 1 ? "" : "s"}`];
-  for (const [key, label] of [["cpu", "CPU"], ["memory", "memory"], ["storage", "storage"]]) {
+  for (const [key, label] of [["cpu", "CPU"], ["memory", "memory"], ["storage", "storage"], ["gpu", "GPU"]]) {
     const value = String(usage[key] || "").trim();
     if (value && value !== "0") parts.push(`${value} ${label}`);
   }
@@ -507,6 +527,7 @@ function renderMyQuotaDialog() {
     ["CPU", usage.cpu || "0", effective.cpu, "cpu"],
     ["Memory", usage.memory || "0", effective.memory, "memory"],
     ["Storage", usage.storage || "0", effective.storage, "storage"],
+    ["GPU", usage.gpu || "0", effective.gpu, "gpu"],
   ];
   els.myQuotaMeters.replaceChildren(...metrics.map(([label, used, max, kind]) => quotaMeterCard(label, used, max, kind)));
   if (els.myQuotaEdit) els.myQuotaEdit.hidden = !state.me.isAdmin;

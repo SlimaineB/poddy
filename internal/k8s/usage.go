@@ -12,12 +12,14 @@ type ResourceUsage struct {
 	CPU     resource.Quantity
 	Memory  resource.Quantity
 	Storage resource.Quantity
+	GPU     resource.Quantity
 }
 
 func (u ResourceUsage) Add(other ResourceUsage) ResourceUsage {
 	u.CPU.Add(other.CPU)
 	u.Memory.Add(other.Memory)
 	u.Storage.Add(other.Storage)
+	u.GPU.Add(other.GPU)
 	return u
 }
 
@@ -26,6 +28,7 @@ func resourceUsage(spec corev1.PodSpec, storage string) (ResourceUsage, error) {
 	var usage ResourceUsage
 	usage.CPU = cpu
 	usage.Memory = memory
+	usage.GPU = gpuRequests(spec)
 	if storage == "" {
 		return usage, nil
 	}

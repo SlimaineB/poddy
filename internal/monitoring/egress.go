@@ -47,6 +47,32 @@ type EgressMount struct {
 	Provisioner string `json:"provisioner,omitempty"`
 }
 
+// EgressGroup aggregates network traffic for one service and bucket.
+type EgressGroup struct {
+	Service        string  `json:"service"`
+	Bucket         string  `json:"bucket,omitempty"`
+	Bytes          float64 `json:"bytes"`
+	IngressBytes   float64 `json:"ingressBytes"`
+	EgressBytes    float64 `json:"egressBytes"`
+	BytesPerSecond float64 `json:"bytesPerSecond"`
+	Connections    float64 `json:"connections"`
+	Endpoints      int     `json:"endpoints"`
+	Confidence     string  `json:"confidence,omitempty"`
+}
+
+// EgressSummary is the workspace-level external access rollup.
+type EgressSummary struct {
+	Bytes          float64 `json:"bytes"`
+	IngressBytes   float64 `json:"ingressBytes"`
+	EgressBytes    float64 `json:"egressBytes"`
+	BytesPerSecond float64 `json:"bytesPerSecond"`
+	Connections    float64 `json:"connections"`
+	Endpoints      int     `json:"endpoints"`
+	Services       int     `json:"services"`
+	Buckets        int     `json:"buckets"`
+	Mounts         int     `json:"mounts"`
+}
+
 // Egress is the workspace egress and storage attribution payload.
 type Egress struct {
 	Available     bool            `json:"available"`
@@ -55,6 +81,8 @@ type Egress struct {
 	Start         time.Time       `json:"start,omitempty"`
 	End           time.Time       `json:"end,omitempty"`
 	WindowSeconds int64           `json:"windowSeconds,omitempty"`
+	Summary       EgressSummary   `json:"summary"`
+	Groups        []EgressGroup   `json:"groups"`
 	Network       []EgressNetwork `json:"network"`
 	Mounts        []EgressMount   `json:"mounts"`
 }
@@ -88,6 +116,7 @@ func (p *PrometheusClient) WorkspaceEgress(ctx context.Context, workspace, range
 		Start:         start,
 		End:           end,
 		WindowSeconds: int64(window.Seconds()),
+		Groups:        []EgressGroup{},
 		Network:       []EgressNetwork{},
 		Mounts:        []EgressMount{},
 	}
@@ -126,6 +155,7 @@ func (p *PrometheusClient) WorkspaceEgress(ctx context.Context, workspace, range
 
 	result.Network = mergeEgressNetwork(results[0].samples, results[1].samples, window)
 	result.Mounts = egressMounts(results[2].samples)
+	result.Summary, result.Groups = aggregateEgress(result.Network, result.Mounts, window)
 	result.Available = len(result.Network) > 0 || len(result.Mounts) > 0
 	if !result.Available {
 		result.Reason = "No egress data for this workspace in the selected window"
@@ -189,6 +219,123 @@ func mergeEgressNetwork(bytesSamples, connectionSamples []vectorSample, window t
 		return out[a].Endpoint < out[b].Endpoint
 	})
 	return out
+}
+
+func aggregateEgress(network []EgressNetwork, mounts []EgressMount, window time.Duration) (EgressSummary, []EgressGroup) {
+	summary := EgressSummary{Mounts: len(mounts)}
+	services := make(map[string]struct{})
+	buckets := make(map[string]struct{})
+	endpoints := make(map[string]struct{})
+	type accumulator struct {
+		group     EgressGroup
+		endpoints map[string]struct{}
+	}
+	byKey := make(map[string]*accumulator)
+	for _, row := range network {
+		service := strings.TrimSpace(row.Service)
+		if service == "" {
+			service = "unknown"
+		}
+		bucket := strings.TrimSpace(row.Bucket)
+		services[service] = struct{}{}
+		if bucket != "" {
+			buckets[bucket] = struct{}{}
+		}
+		endpoint := strings.TrimSpace(row.Endpoint)
+		if endpoint != "" {
+			endpoints[endpoint] = struct{}{}
+		}
+
+		key := service + "|" + bucket
+		item := byKey[key]
+		if item == nil {
+			item = &accumulator{
+				group:     EgressGroup{Service: service, Bucket: bucket},
+				endpoints: make(map[string]struct{}),
+			}
+			byKey[key] = item
+		}
+		item.group.Bytes += row.Bytes
+		item.group.Connections += row.Connections
+		switch row.Direction {
+		case "ingress":
+			item.group.IngressBytes += row.Bytes
+		case "egress":
+			item.group.EgressBytes += row.Bytes
+		}
+		if endpoint != "" {
+			item.endpoints[endpoint] = struct{}{}
+		}
+		item.group.Confidence = strongerConfidence(item.group.Confidence, row.Confidence)
+
+		summary.Bytes += row.Bytes
+		summary.Connections += row.Connections
+		switch row.Direction {
+		case "ingress":
+			summary.IngressBytes += row.Bytes
+		case "egress":
+			summary.EgressBytes += row.Bytes
+		}
+	}
+	for _, mount := range mounts {
+		service := strings.TrimSpace(mount.Service)
+		if service == "" {
+			service = "unknown"
+		}
+		services[service] = struct{}{}
+		if bucket := strings.TrimSpace(mount.Bucket); bucket != "" {
+			buckets[bucket] = struct{}{}
+		}
+	}
+	if window > 0 {
+		summary.BytesPerSecond = summary.Bytes / window.Seconds()
+	}
+
+	groups := make([]EgressGroup, 0, len(byKey))
+	for _, item := range byKey {
+		item.group.Endpoints = len(item.endpoints)
+		if window > 0 {
+			item.group.BytesPerSecond = item.group.Bytes / window.Seconds()
+		}
+		groups = append(groups, item.group)
+	}
+	sort.Slice(groups, func(a, b int) bool {
+		if groups[a].Bytes != groups[b].Bytes {
+			return groups[a].Bytes > groups[b].Bytes
+		}
+		if groups[a].Connections != groups[b].Connections {
+			return groups[a].Connections > groups[b].Connections
+		}
+		if groups[a].Service != groups[b].Service {
+			return groups[a].Service < groups[b].Service
+		}
+		return groups[a].Bucket < groups[b].Bucket
+	})
+
+	summary.Endpoints = len(endpoints)
+	summary.Services = len(services)
+	summary.Buckets = len(buckets)
+	return summary, groups
+}
+
+func strongerConfidence(left, right string) string {
+	if confidenceRank(right) > confidenceRank(left) {
+		return right
+	}
+	return left
+}
+
+func confidenceRank(value string) int {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "high":
+		return 3
+	case "medium":
+		return 2
+	case "low":
+		return 1
+	default:
+		return 0
+	}
 }
 
 func egressNetworkKey(labels map[string]string, direction string) string {

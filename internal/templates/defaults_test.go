@@ -3,6 +3,9 @@ package templates
 import (
 	"strings"
 	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 func testData() Data {
@@ -121,6 +124,30 @@ func TestApplyDefaultsInjectsJupyterLab(t *testing.T) {
 	}
 	if !strings.Contains(args, "--ServerApp.root_dir=/home/dev") {
 		t.Fatalf("jupyterlab args = %+v", jupyter.Args)
+	}
+}
+
+func TestApplyDefaultsGPU(t *testing.T) {
+	data := testData()
+	data.Parameters["gpu"] = "2"
+	pod, err := ApplyDefaults([]byte("apiVersion: v1\nkind: Pod\nspec: {}\n"), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace := pod.Spec.Containers[0]
+	limit := workspace.Resources.Limits[corev1.ResourceName("nvidia.com/gpu")]
+	if limit.Cmp(resource.MustParse("2")) != 0 {
+		t.Fatalf("GPU limit = %s", limit.String())
+	}
+
+	data.Parameters["gpu"] = "0"
+	pod, err = ApplyDefaults([]byte("apiVersion: v1\nkind: Pod\nspec: {}\n"), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace = pod.Spec.Containers[0]
+	if _, ok := workspace.Resources.Limits[corev1.ResourceName("nvidia.com/gpu")]; ok {
+		t.Fatalf("zero GPU should not set a limit: %+v", workspace.Resources.Limits)
 	}
 }
 

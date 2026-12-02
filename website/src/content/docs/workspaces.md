@@ -30,8 +30,8 @@ Click **New workspace** and choose:
 | **Template** | Image, tools, parameters, ports, and links for the environment. |
 | **Name** | Optional workspace suffix. The server prefixes it with your username, for example `alice-dev`. Leave it empty for a generated name. |
 | **Region** | Where to create the workspace. Only shown when more than one region exists. |
-| **Parameters** | Template-defined choices such as storage size or image tag. |
-| **Resources** | CPU and memory requests/limits, bounded by your quota. |
+| **Parameters** | Template-defined choices such as storage size, image tag, or GPU count. |
+| **Resources** | CPU, memory, and GPU requests/limits, bounded by your quota. |
 | **Storage** | Persistent home size, or ephemeral storage with no PVC. |
 
 The defaults come from the template and your quota. A workspace that requests
@@ -56,6 +56,23 @@ right default for real development.
 
 The first start may take longer while the cluster pulls the image. Use
 **Details → Logs** if it does not become **Running**.
+
+## Edit custom fields
+
+Open a workspace and use **Details → Custom fields** to change parameters that
+the template exposes after creation. The form only edits parameters already
+declared by the workspace template; arbitrary keys are rejected. Values are
+validated against the template before Kubernetes is updated.
+
+Storage size, storage class, template version, and app sidecars are managed by
+their own controls, so they are not listed under custom fields. Saving a
+parameter on a running workspace recreates its Pod; save your work first.
+Stopped workspaces are updated in place and keep their volume.
+
+For GPU workspaces, set the template's `gpu` parameter to the number of GPUs.
+The workspace shows the GPU count in its resource summary, and the count is
+charged against the owner's GPU quota. The cluster must have a compatible device
+plugin and GPU nodes available.
 
 ## Workspace phases
 

@@ -99,6 +99,8 @@ func auditRoute(r *http.Request) (string, string) {
 		return "workspace.restart", "workspace"
 	case "PUT /api/workspaces/{name}/template":
 		return "workspace.template.update", "workspace"
+	case "PUT /api/workspaces/{name}/parameters":
+		return "workspace.parameters.update", "workspace"
 	case "PUT /api/workspaces/{name}/schedule":
 		return "workspace.schedule.update", "workspace"
 	case "PUT /api/workspaces/{name}/idle":

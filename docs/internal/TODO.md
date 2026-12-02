@@ -30,6 +30,8 @@ Idées notées pour plus tard.
 
 ## Templates
 
+- [x] Ajouter le paramètre `gpu` aux templates intégrés, avec quota GPU en nombre de devices et comptage de toute ressource dont le nom contient `gpu`.
+- [x] Permettre d'éditer les paramètres existants d'un workspace depuis **Details → Custom fields**, avec validation template, quota et recréation du pod si nécessaire.
 - [ ] Simplifier et uniformiser les templates.
 - [ ] Cacher les variables d'environnement communes.
 - [ ] Mutualiser les fragments communs (base, env, volumes, sécurité).

@@ -116,7 +116,8 @@ func (s *Server) workspaceDetails(w http.ResponseWriter, r *http.Request) {
 		cpu, _ := details["cpu"].(string)
 		memory, _ := details["memory"].(string)
 		storage, _ := details["storage"].(string)
-		quotaInfo, quotaErr := s.workspaceQuota(r.Context(), id, cfg, owner, cpu, memory, storage)
+		gpu, _ := details["gpu"].(string)
+		quotaInfo, quotaErr := s.workspaceQuota(r.Context(), id, cfg, owner, cpu, memory, storage, gpu)
 		if quotaErr != nil {
 			log.Printf("workspace quota %s: %v", strings.ReplaceAll(strings.ReplaceAll(name, "\n", " "), "\r", " "), strings.ReplaceAll(strings.ReplaceAll(quotaErr.Error(), "\n", " "), "\r", " "))
 		} else {
@@ -189,15 +190,23 @@ func (s *Server) workspaceDetails(w http.ResponseWriter, r *http.Request) {
 	if envErr != nil {
 		log.Printf("workspace environment %s: %v", strings.ReplaceAll(strings.ReplaceAll(name, "\n", " "), "\r", " "), strings.ReplaceAll(strings.ReplaceAll(envErr.Error(), "\n", " "), "\r", " "))
 	}
-	quotaInfo, quotaErr := s.workspaceQuota(r.Context(), id, cfg, ws.Owner, ws.CPU, ws.Memory, ws.Storage)
+	quotaInfo, quotaErr := s.workspaceQuota(r.Context(), id, cfg, ws.Owner, ws.CPU, ws.Memory, ws.Storage, ws.GPU)
 	if quotaErr != nil {
 		log.Printf("workspace quota %s: %v", strings.ReplaceAll(strings.ReplaceAll(name, "\n", " "), "\r", " "), strings.ReplaceAll(strings.ReplaceAll(quotaErr.Error(), "\n", " "), "\r", " "))
 	}
 
 	var templateVersions any = []any{}
+	var templateParameters any = []any{}
 	if s.Workspaces.Templates != nil && ws.Template != "" {
 		if versions, versionErr := s.Workspaces.Templates.Versions(ws.Template); versionErr == nil {
 			templateVersions = versions
+		}
+		tmpl, tmplErr := s.Workspaces.Templates.GetVersion(ws.Template, ws.TemplateVersion)
+		if tmplErr != nil {
+			tmpl, tmplErr = s.Workspaces.Templates.Get(ws.Template)
+		}
+		if tmplErr == nil {
+			templateParameters = tmpl.Parameters
 		}
 	}
 
@@ -215,9 +224,12 @@ func (s *Server) workspaceDetails(w http.ResponseWriter, r *http.Request) {
 		"browserVSCode":             ws.BrowserVSCode,
 		"jupyterLab":                ws.JupyterLab,
 		"apps":                      ws.Apps,
+		"parameters":                ws.Parameters,
+		"templateParameters":        templateParameters,
 		"createdAt":                 ws.CreatedAt,
 		"cpu":                       ws.CPU,
 		"memory":                    ws.Memory,
+		"gpu":                       ws.GPU,
 		"storage":                   ws.Storage,
 		"schedule":                  ws.Schedule,
 		"idleTimeoutMinutes":        ws.IdleTimeoutMinutes,
@@ -660,6 +672,83 @@ func (s *Server) updateWorkspaceTemplate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if err != nil {
+		writeK8sError(w, err, http.StatusBadRequest)
+		return
+	}
+	if s.Forwards != nil {
+		s.Forwards.Remove(name)
+	}
+	if s.Local != nil {
+		_ = s.Local.RemoveSSHConfig(name)
+	}
+	s.syncWorkspace(r.Context(), name)
+	writeJSON(w, http.StatusOK, ws)
+}
+
+func (s *Server) updateWorkspaceParameters(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	id, ok := s.currentIdentity(r)
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	cfg, err := s.loadRBAC(r)
+	if err != nil {
+		http.Error(w, "rbac: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if s.Regions != nil {
+		s.proxyWorkspace(w, r)
+		return
+	}
+	allowed, err := s.workspaceManageAllowed(r, name, id, cfg)
+	if err != nil || !allowed {
+		http.Error(w, "workspace not found", http.StatusNotFound)
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
+	var input struct {
+		Parameters map[string]string `json:"parameters"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	setAuditTarget(r, name)
+	setAuditDetail(r, "parameters", input.Parameters)
+
+	currentWorkspace, _, err := s.Workspaces.GetWorkspacePod(r.Context(), name)
+	if apierrors.IsNotFound(err) {
+		http.Error(w, "workspace not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		writeK8sError(w, err, http.StatusInternalServerError)
+		return
+	}
+	currentUsage, err := resourceUsageFromWorkspace(currentWorkspace)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	quotaCheck, err := s.quotaGuardUpdate(r.Context(), id, cfg, currentUsage)
+	if err != nil {
+		http.Error(w, "quota: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	ws, err := s.Workspaces.UpdateParameters(r.Context(), name, input.Parameters, quotaCheck)
+	if apierrors.IsNotFound(err) {
+		http.Error(w, "workspace not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		var quotaErr *quotaExceededError
+		if errors.As(err, &quotaErr) {
+			writeQuotaError(w, err)
+			return
+		}
 		writeK8sError(w, err, http.StatusBadRequest)
 		return
 	}

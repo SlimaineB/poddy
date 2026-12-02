@@ -437,7 +437,7 @@ function renderWorkspaceEgress(egress) {
   section.className = "monitoring-containers monitoring-egress";
   const header = document.createElement("div");
   header.className = "monitoring-section-heading";
-  header.innerHTML = "<div><h4>External access</h4><p>S3, NFS, EFS and other endpoints attributed to this workspace.</p></div>";
+  header.innerHTML = "<div><h4>External access</h4><p>Aggregated S3, NFS, EFS and network usage for this workspace.</p></div>";
   section.append(header);
 
   if (!egress || !egress.available) {
@@ -446,36 +446,65 @@ function renderWorkspaceEgress(egress) {
   }
   const network = Array.isArray(egress.network) ? egress.network.slice() : [];
   const mounts = Array.isArray(egress.mounts) ? egress.mounts.slice() : [];
+  const groups = Array.isArray(egress.groups) ? egress.groups.slice() : [];
+  const summary = egress.summary || {};
   if (!network.length && !mounts.length) {
     appendMonitoringNote(section, "No external access or storage attribution was observed in this window.");
     return section;
   }
 
-  if (network.length) {
+  const bytes = Number(summary.bytes) || 0;
+  const rate = Number(summary.bytesPerSecond) || 0;
+  const ingress = Number(summary.ingressBytes) || 0;
+  const egressBytes = Number(summary.egressBytes) || 0;
+  const connections = Number(summary.connections) || 0;
+  const endpoints = Number(summary.endpoints) || 0;
+  const services = Number(summary.services) || 0;
+  const buckets = Number(summary.buckets) || 0;
+  const mountCount = Number(summary.mounts) || mounts.length;
+  const kpis = document.createElement("div");
+  kpis.className = "monitoring-kpis monitoring-egress-kpis";
+  kpis.append(
+    kpiCard({
+      label: "External traffic",
+      value: formatBytes(bytes),
+      meta: rate ? `${formatRate(rate)} average` : "No traffic",
+    }),
+    kpiCard({
+      label: "Outbound",
+      value: formatBytes(egressBytes),
+      meta: `inbound ${formatBytes(ingress)}`,
+    }),
+    kpiCard({
+      label: "Endpoints",
+      value: String(endpoints),
+      meta: `${services} service${services === 1 ? "" : "s"} · ${Math.round(connections)} connection${Math.round(connections) === 1 ? "" : "s"}`,
+    }),
+    kpiCard({
+      label: "Buckets",
+      value: String(buckets),
+      meta: `${mountCount} storage mount${mountCount === 1 ? "" : "s"}`,
+    }),
+  );
+  section.append(kpis);
+
+  if (groups.length) {
     const heading = document.createElement("div");
     heading.className = "monitoring-section-heading";
-    heading.innerHTML = "<div><h4>Network endpoints</h4><p>Bytes and connections over the selected window.</p></div>";
+    heading.innerHTML = "<div><h4>Traffic by service</h4><p>Aggregated by service and bucket, highest volume first.</p></div>";
     section.append(heading, monitoringTable(
-      ["Service", "Endpoint", "Bucket", "Direction", "Traffic", "Connections", "Confidence"],
-      network.slice(0, 20).map((row) => {
-        const bytes = Number(row.bytes) || 0;
-        const rate = Number(row.bytesPerSecond) || 0;
-        const endpoint = textCell(row.endpoint || "—");
-        endpoint.title = row.endpoint || "";
-        return [
-          textCell(row.service || "unknown", "monitoring-container-name"),
-          endpoint,
-          textCell(row.bucket || "—", row.bucket ? "" : "monitoring-muted"),
-          textCell(egressDirection(row.direction), "monitoring-muted"),
-          textCell(`${formatBytes(bytes)} · ${formatRate(rate)}`, "monitoring-muted"),
-          textCell(String(Math.round(Number(row.connections) || 0)), "monitoring-muted"),
-          textCell(row.confidence || "—", "monitoring-muted"),
-        ];
-      }),
+      ["Service", "Bucket", "Traffic", "Out / In", "Connections", "Endpoints", "Confidence"],
+      groups.map((row) => [
+        textCell(row.service || "unknown", "monitoring-container-name"),
+        textCell(row.bucket || "—", row.bucket ? "" : "monitoring-muted"),
+        textCell(`${formatBytes(row.bytes)} · ${formatRate(row.bytesPerSecond)}`, "monitoring-muted"),
+        textCell(`${formatBytes(row.egressBytes)} / ${formatBytes(row.ingressBytes)}`, "monitoring-muted"),
+        textCell(String(Math.round(Number(row.connections) || 0)), "monitoring-muted"),
+        textCell(String(row.endpoints || 0), "monitoring-muted"),
+        textCell(row.confidence || "—", "monitoring-muted"),
+      ]),
     ));
-    if (network.length > 20) {
-      appendMonitoringNote(section, `Showing the top 20 of ${network.length} endpoints by traffic.`);
-    }
+    appendMonitoringNote(section, "Confidence is high when DNS or TLS SNI identified the endpoint; medium and low use IP, port, or mount metadata.");
   }
 
   if (mounts.length) {
@@ -493,6 +522,34 @@ function renderWorkspaceEgress(egress) {
         textCell(row.provisioner || "—", "monitoring-muted"),
       ]),
     ));
+  }
+
+  if (network.length) {
+    const details = document.createElement("details");
+    details.className = "monitoring-egress-details";
+    const summaryNode = document.createElement("summary");
+    summaryNode.textContent = `Endpoint details (${network.length})`;
+    details.append(summaryNode);
+    details.append(monitoringTable(
+      ["Service", "Endpoint", "Bucket", "Direction", "Traffic", "Connections", "Confidence"],
+      network.slice(0, 20).map((row) => {
+        const endpoint = textCell(row.endpoint || "—");
+        endpoint.title = row.endpoint || "";
+        return [
+          textCell(row.service || "unknown", "monitoring-container-name"),
+          endpoint,
+          textCell(row.bucket || "—", row.bucket ? "" : "monitoring-muted"),
+          textCell(egressDirection(row.direction), "monitoring-muted"),
+          textCell(`${formatBytes(row.bytes)} · ${formatRate(row.bytesPerSecond)}`, "monitoring-muted"),
+          textCell(String(Math.round(Number(row.connections) || 0)), "monitoring-muted"),
+          textCell(row.confidence || "—", "monitoring-muted"),
+        ];
+      }),
+    ));
+    if (network.length > 20) {
+      appendMonitoringNote(details, `Showing the top 20 of ${network.length} endpoints by traffic.`);
+    }
+    section.append(details);
   }
   return section;
 }

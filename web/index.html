@@ -928,6 +928,10 @@
                 </select>
               </span>
             </label>
+            <label class="quota-field">
+              <span>GPU</span>
+              <input id="team-quota-gpu" type="number" min="0" step="1" placeholder="e.g. 2" inputmode="numeric">
+            </label>
           </div>
           <div class="quota-preview-wrap">
             <span class="quota-preview-label">Effective default</span>
@@ -1137,6 +1141,21 @@
           </div>
         </header>
         <div id="detail-environment-body" class="env-detail-list"></div>
+      </section>
+      <section id="detail-custom-fields" class="detail-panel workspace-custom-fields">
+        <header class="workspace-logs-header">
+          <div>
+            <h3>Custom fields</h3>
+            <p>Override the template parameters for this workspace. Changing a running workspace recreates its pod.</p>
+          </div>
+        </header>
+        <form id="detail-parameters-form" class="workspace-parameters">
+          <div id="detail-parameters-body" class="params"></div>
+          <p id="detail-parameters-hint" class="hint"></p>
+          <div class="form-actions">
+            <button id="detail-parameters-save" class="button primary small" type="submit">Save parameters</button>
+          </div>
+        </form>
       </section>
       <section id="detail-quota" class="detail-panel workspace-quota">
         <header class="workspace-logs-header">
@@ -1514,6 +1533,10 @@
                   <option value="Pi">Pi</option>
                 </select>
               </span>
+            </label>
+            <label class="quota-field">
+              <span>GPU</span>
+              <input id="user-quota-gpu" type="number" min="0" step="1" placeholder="Inherit" inputmode="numeric">
             </label>
           </div>
           <p class="hint">Empty fields inherit the most permissive quota from the user's teams. Clearing every field removes the override.</p>

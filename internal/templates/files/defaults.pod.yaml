@@ -24,6 +24,10 @@ spec:
           {{- if .Parameters.memory }}
           memory: {{ .Parameters.memory | quote }}
           {{- end }}
+        {{- if and .Parameters.gpu (ne .Parameters.gpu "0") }}
+        limits:
+          nvidia.com/gpu: {{ .Parameters.gpu | quote }}
+        {{- end }}
       volumeMounts:
         - name: workspace
           mountPath: {{ .WorkspacePath | quote }}

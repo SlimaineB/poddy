@@ -73,6 +73,17 @@ parameters:                   # optional list
         value: 2Gi
       - label: 4 GiB
         value: 4Gi
+  - name: gpu
+    displayName: GPU
+    description: Number of NVIDIA GPUs
+    default: "0"
+    options:
+      - label: No GPU
+        value: "0"
+      - label: 1 GPU
+        value: "1"
+      - label: 2 GPUs
+        value: "2"
   - name: storage
     description: PVC size
     default: 500Mi
@@ -214,16 +225,23 @@ chart (or apply equivalent ConfigMaps) to use them.
 
 | Name | Image | Parameters | Notes |
 |------|-------|------------|-------|
-| `base` | `ghcr.io/slimaineb/poddy-workspace-base:latest` | cpu, memory, storage, storageClass, browserVSCode | Debian 12, Git, curl, sudo, SSH |
-| `go` | `ghcr.io/slimaineb/poddy-workspace:latest` | cpu, memory, storage, storageClass, browserVSCode | Go 1.25.5, `GOPATH=/home/dev/go`, larger defaults |
-| `node` | `ghcr.io/slimaineb/poddy-workspace-node:latest` | cpu, memory, storage, storageClass, browserVSCode | Node.js 22, npm, pnpm, Yarn, TypeScript, tsx |
-| `python` | `ghcr.io/slimaineb/poddy-workspace-python:latest` | cpu, memory, storage, storageClass, browserVSCode | Python 3.11, pip, venv, uv, build tools |
+| `base` | `ghcr.io/slimaineb/poddy-workspace-base:latest` | cpu, memory, gpu, storage, storageClass, browserVSCode | Debian 12, Git, curl, sudo, SSH |
+| `go` | `ghcr.io/slimaineb/poddy-workspace:latest` | cpu, memory, gpu, storage, storageClass, browserVSCode | Go 1.25.5, `GOPATH=/home/dev/go`, larger defaults |
+| `node` | `ghcr.io/slimaineb/poddy-workspace-node:latest` | cpu, memory, gpu, storage, storageClass, browserVSCode | Node.js 22, npm, pnpm, Yarn, TypeScript, tsx |
+| `python` | `ghcr.io/slimaineb/poddy-workspace-python:latest` | cpu, memory, gpu, storage, storageClass, browserVSCode | Python 3.11, pip, venv, uv, build tools |
 
 All four rely on the pod defaults for SSH, the `/home/dev` home volume, security
 context, resources, and the `code-server` sidecar. Their `pod.yaml` only adds
 the template-specific environment (`GOPATH`, `NODE_ENV`/`NPM_CONFIG_PREFIX`, or
 `PYTHONUNBUFFERED`), which keeps them easy to read and override. Set
 `browserVSCode: "false"` to disable the sidecar.
+
+The built-in `gpu` parameter renders an `nvidia.com/gpu` limit when its value is
+greater than zero. GPU nodes need the NVIDIA device plugin and the
+`nvidia.com/gpu` resource advertised by the cluster. Templates for another
+vendor can request its resource name (for example `amd.com/gpu`) directly in
+their `pod.yaml`; Poddy counts any resource whose name contains `gpu` toward the
+GPU quota.
 
 The images point at the upstream GHCR namespace; forks should override the
 `image` field with their own published images.
@@ -336,6 +354,7 @@ Open a workspace and use the **Version** row:
 - Parameters that no longer exist in the target version are dropped; missing required parameters fail the update instead of creating a broken workspace.
 - Storage, owner, apps, schedule, and portal URL are preserved.
 - A running workspace is recreated automatically; a stopped workspace is updated in place and keeps its volume.
+- To change individual template parameters without switching versions, use **Details → Custom fields**. Storage, storage class, and app sidecars remain managed by their own controls.
 
 The VS Code extension also reads the version from the connection payload. When the workspace is behind the active version, it shows an **Update now** notification after connecting and applies the update before opening the folder.
 

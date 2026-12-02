@@ -50,6 +50,7 @@ type Quota struct {
 	CPU           string `json:"cpu,omitempty" yaml:"cpu,omitempty"`
 	Memory        string `json:"memory,omitempty" yaml:"memory,omitempty"`
 	Storage       string `json:"storage,omitempty" yaml:"storage,omitempty"`
+	GPU           string `json:"gpu,omitempty" yaml:"gpu,omitempty"`
 }
 
 // Usage is the projected resource usage checked against a quota.
@@ -58,6 +59,7 @@ type Usage struct {
 	CPU        resource.Quantity
 	Memory     resource.Quantity
 	Storage    resource.Quantity
+	GPU        resource.Quantity
 }
 
 // Team is a named group of users managed by the portal.
@@ -99,7 +101,8 @@ func (q Quota) IsZero() bool {
 		q.MaxBackups == nil &&
 		strings.TrimSpace(q.CPU) == "" &&
 		strings.TrimSpace(q.Memory) == "" &&
-		strings.TrimSpace(q.Storage) == ""
+		strings.TrimSpace(q.Storage) == "" &&
+		strings.TrimSpace(q.GPU) == ""
 }
 
 var bareQuantity = regexp.MustCompile(`^[+-]?(?:\d+\.?\d*|\.\d+)$`)
@@ -130,6 +133,7 @@ func (q *Quota) Normalize() {
 	q.CPU = strings.TrimSpace(q.CPU)
 	q.Memory = defaultQuantitySuffix("memory", q.Memory)
 	q.Storage = defaultQuantitySuffix("storage", q.Storage)
+	q.GPU = strings.TrimSpace(q.GPU)
 }
 
 // Validate checks that quota values are non-negative Kubernetes quantities.
@@ -144,6 +148,7 @@ func (q Quota) Validate() error {
 		"cpu":     q.CPU,
 		"memory":  q.Memory,
 		"storage": q.Storage,
+		"gpu":     q.GPU,
 	} {
 		value = strings.TrimSpace(value)
 		if value == "" {
@@ -155,6 +160,9 @@ func (q Quota) Validate() error {
 		}
 		if quantity.Sign() < 0 {
 			return fmt.Errorf("%s must be zero or greater", name)
+		}
+		if name == "gpu" && quantity.Cmp(*resource.NewQuantity(quantity.Value(), resource.DecimalSI)) != 0 {
+			return fmt.Errorf("gpu must be a whole number")
 		}
 	}
 	return nil
@@ -173,6 +181,7 @@ func (q Quota) Check(usage Usage) error {
 		{"CPU", q.CPU, usage.CPU},
 		{"memory", q.Memory, usage.Memory},
 		{"storage", q.Storage, usage.Storage},
+		{"GPU", q.GPU, usage.GPU},
 	}
 	for _, check := range checks {
 		limit := defaultQuantitySuffix(check.name, check.limit)
@@ -302,6 +311,7 @@ func (q *Quota) fillMostPermissive(team, user Quota, hasUser bool) error {
 		{"cpu", &q.CPU, user.CPU, team.CPU},
 		{"memory", &q.Memory, user.Memory, team.Memory},
 		{"storage", &q.Storage, user.Storage, team.Storage},
+		{"gpu", &q.GPU, user.GPU, team.GPU},
 	}
 	for _, field := range fields {
 		if hasUser && strings.TrimSpace(field.user) != "" {

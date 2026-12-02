@@ -1693,11 +1693,132 @@ function renderDetails(ws) {
     }
     els.detailList.append(detailRow("Teams", teamsEl));
   }
+  renderCustomFields(ws);
   renderDetailEnvironment(ws.environment);
   renderDetailQuota(ws.quota);
   renderAccessPanel(ws);
   renderScheduleForm(ws.schedule, canManageWorkspace(ws));
   renderIdleForm(ws.idleTimeoutMinutes, ws.defaultIdleTimeoutMinutes, canManageWorkspace(ws));
+}
+
+const IMMUTABLE_WORKSPACE_PARAMETERS = new Set(["storage", "storageClass", "browserVSCode", "jupyterLab"]);
+
+function customFieldControl(parameter, value, prefix) {
+  const type = String(parameter.type || "string").toLowerCase();
+  const options = Array.isArray(parameter.options) ? parameter.options : [];
+  let control;
+
+  if (options.length) {
+    control = document.createElement("select");
+    for (const option of options) {
+      const choice = document.createElement("option");
+      choice.value = String(option.value ?? "");
+      choice.textContent = option.label || option.name || option.value || "Default";
+      if (option.description) choice.title = option.description;
+      control.append(choice);
+    }
+    control.value = String(value ?? parameter.default ?? "");
+    if (control.selectedIndex < 0) control.selectedIndex = 0;
+  } else if (type === "boolean" || type === "bool") {
+    control = document.createElement("select");
+    for (const [optionValue, text] of [["true", "Enabled"], ["false", "Disabled"]]) {
+      const choice = document.createElement("option");
+      choice.value = optionValue;
+      choice.textContent = text;
+      control.append(choice);
+    }
+    control.value = String(value ?? parameter.default ?? "false") === "false" ? "false" : "true";
+  } else {
+    control = document.createElement("input");
+    control.type = type === "number" ? "number" : "text";
+    if (type === "number") control.step = "any";
+    control.value = String(value ?? parameter.default ?? "");
+    control.placeholder = parameter.required ? "Required" : "Optional";
+    control.autocomplete = "off";
+    control.spellcheck = false;
+  }
+
+  control.id = `${prefix}-${parameter.name}`;
+  control.name = parameter.name;
+  control.dataset.parameter = parameter.name;
+  if (parameter.required) control.required = true;
+  return control;
+}
+
+function renderCustomFields(workspace) {
+  if (!els.detailParametersBody) return;
+  els.detailParametersBody.replaceChildren();
+  const parameters = Array.isArray(workspace.templateParameters) ? workspace.templateParameters : [];
+  const values = workspace.parameters || {};
+  const editable = parameters.filter((parameter) => !IMMUTABLE_WORKSPACE_PARAMETERS.has(parameter.name));
+  const canManage = canManageWorkspace(workspace);
+  els.detailParametersSave.hidden = !canManage || !editable.length;
+  if (!editable.length) {
+    els.detailParametersHint.textContent = parameters.length
+      ? "This template only exposes parameters managed by other workspace controls."
+      : "This template does not expose editable parameters.";
+    return;
+  }
+
+  for (const parameter of editable) {
+    const field = document.createElement("div");
+    field.className = "field param-field";
+    const label = document.createElement("label");
+    label.htmlFor = `detail-param-${parameter.name}`;
+    label.textContent = parameter.displayName || humanize(parameter.name);
+    const control = customFieldControl(parameter, values[parameter.name], "detail-param");
+    control.disabled = !canManage;
+    field.append(label, control);
+    if (parameter.description) {
+      const hint = document.createElement("p");
+      hint.className = "hint";
+      hint.textContent = parameter.description;
+      field.append(hint);
+    }
+    els.detailParametersBody.append(field);
+  }
+  els.detailParametersHint.textContent = "Storage, template version, and app sidecars are managed by their own controls.";
+}
+
+async function saveWorkspaceParameters(event) {
+  event.preventDefault();
+  const workspace = state.detailWorkspace;
+  if (!workspace || !canManageWorkspace(workspace)) return;
+  const parameters = {};
+  for (const control of els.detailParametersBody.querySelectorAll("[data-parameter]")) {
+    parameters[control.dataset.parameter] = String(control.value ?? "").trim();
+  }
+  const confirmed = await confirmAction({
+    title: "Update custom fields",
+    message: workspace.phase === "Running"
+      ? `Update ${workspace.name} and recreate its pod? Running processes will stop.`
+      : `Update the template parameters for ${workspace.name}?`,
+    confirmLabel: "Save parameters",
+    danger: workspace.phase === "Running",
+  });
+  if (!confirmed) return;
+
+  const original = els.detailParametersSave.innerHTML;
+  els.detailParametersSave.disabled = true;
+  els.detailParametersSave.setAttribute("aria-busy", "true");
+  els.detailParametersSave.innerHTML = `<span class="spinner small"></span>Saving`;
+  try {
+    await api(`/api/workspaces/${encodeURIComponent(workspace.name)}/parameters`, {
+      method: "PUT",
+      body: JSON.stringify({ parameters }),
+    });
+    toast(`Workspace ${workspace.name} parameters updated.`, "success");
+    await load({ silent: true });
+    if (state.detailWorkspace && state.detailWorkspace.name === workspace.name) {
+      await refreshDetails();
+    }
+  } catch (err) {
+    toast(err.message || "Failed to update workspace parameters.");
+  } finally {
+    els.detailParametersSave.disabled = false;
+    els.detailParametersSave.removeAttribute("aria-busy");
+    els.detailParametersSave.innerHTML = original;
+  }
 }
 
 function idleTimeoutSummary(minutes, fallback) {
@@ -1953,7 +2074,7 @@ function renderDetailQuota(quota) {
   const note = document.createElement("p");
   note.className = "hint workspace-quota-note";
   const owner = quota.owner || "this owner";
-  note.textContent = `Usage covers every workspace owned by ${owner}. This workspace requests ${workspace.cpu || "no CPU"} CPU, ${workspace.memory || "no memory"} memory, and ${workspace.storage || "no storage"} storage.`;
+  note.textContent = `Usage covers every workspace owned by ${owner}. This workspace requests ${workspace.cpu || "no CPU"} CPU, ${workspace.memory || "no memory"} memory, ${workspace.storage || "no storage"} storage, and ${workspace.gpu || "no GPU"} GPU.`;
 
   const grid = document.createElement("div");
   grid.className = "quota-meter-grid workspace-quota-grid";
@@ -1962,6 +2083,7 @@ function renderDetailQuota(quota) {
     ["CPU", usage.cpu || "0", effective.cpu, "cpu", sources.cpu],
     ["Memory", usage.memory || "0", effective.memory, "memory", sources.memory],
     ["Storage", usage.storage || "0", effective.storage, "storage", sources.storage],
+    ["GPU", usage.gpu || "0", effective.gpu, "gpu", sources.gpu],
   ];
   for (const [label, used, limit, kind, source] of metrics) {
     const card = quotaMeterCard(label, used, limit, kind);

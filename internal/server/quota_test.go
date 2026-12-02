@@ -88,6 +88,39 @@ func TestQuotaEnforcedOnCreate(t *testing.T) {
 	}
 }
 
+func TestGPUQuotaEnforcedOnCreateAndUpdate(t *testing.T) {
+	s := newRBACServer(t, rbac.Config{Admins: []string{"admin@example.com"}})
+	if err := s.Quota.SetUserQuota(t.Context(), "alice@example.com", rbac.Quota{GPU: "1"}); err != nil {
+		t.Fatal(err)
+	}
+	alice := sessionFor(t, s, auth.User{Username: "alice", Email: "alice@example.com"})
+
+	rec := requestAs(t, s, alice, http.MethodPost, "/api/workspaces", map[string]any{
+		"name": "one", "template": "base", "parameters": map[string]string{"gpu": "1"},
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("first create = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var ws k8s.Workspace
+	if err := json.Unmarshal(rec.Body.Bytes(), &ws); err != nil {
+		t.Fatal(err)
+	}
+
+	rec = requestAs(t, s, alice, http.MethodPost, "/api/workspaces", map[string]any{
+		"name": "two", "template": "base", "parameters": map[string]string{"gpu": "1"},
+	})
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "GPU quota exceeded") {
+		t.Fatalf("second create = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	rec = requestAs(t, s, alice, http.MethodPut, "/api/workspaces/"+ws.Name+"/parameters", map[string]any{
+		"parameters": map[string]string{"gpu": "2"},
+	})
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "GPU quota exceeded") {
+		t.Fatalf("update = %d, body = %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestTeamQuotaInheritedOnCreate(t *testing.T) {
 	s := newRBACServer(t, rbac.Config{
 		Admins: []string{"admin@example.com"},

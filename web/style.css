@@ -2568,6 +2568,11 @@ select {
   display: none;
 }
 
+.workspace-parameters {
+  display: grid;
+  gap: 12px;
+}
+
 .app-fieldset {
   display: grid;
   gap: 10px;
@@ -6278,6 +6283,22 @@ body {
 
 .monitoring-containers {
   margin-top: 4px;
+}
+
+.monitoring-egress-details {
+  margin-top: 14px;
+}
+
+.monitoring-egress-details > summary {
+  padding: 8px 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.monitoring-egress-details[open] > summary {
+  margin-bottom: 8px;
 }
 
 .monitoring-table-wrap {

@@ -59,6 +59,20 @@ parameters:
         value: 50Gi
       - label: 100 GiB
         value: 100Gi
+  - name: gpu
+    displayName: GPU
+    type: string
+    description: Number of NVIDIA GPUs (0 disables GPU).
+    default: "0"
+    options:
+      - label: No GPU
+        value: "0"
+      - label: 1 GPU
+        value: "1"
+      - label: 2 GPUs
+        value: "2"
+      - label: 4 GPUs
+        value: "4"
   - name: storageClass
     displayName: Storage class
     type: string

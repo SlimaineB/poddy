@@ -76,26 +76,28 @@ var (
 )
 
 type Workspace struct {
-	Name                    string     `json:"name"`
-	Template                string     `json:"template"`
-	TemplateVersion         string     `json:"templateVersion,omitempty"`
-	TemplateActiveVersion   string     `json:"templateActiveVersion,omitempty"`
-	TemplateUpdateAvailable bool       `json:"templateUpdateAvailable,omitempty"`
-	Phase                   string     `json:"phase"`
-	Image                   string     `json:"image"`
-	Owner                   string     `json:"owner,omitempty"`
-	Persistent              bool       `json:"persistent"`
-	BrowserVSCode           bool       `json:"browserVSCode,omitempty"`
-	JupyterLab              bool       `json:"jupyterLab,omitempty"`
-	Apps                    []string   `json:"apps"`
-	CPU                     string     `json:"cpu,omitempty"`
-	Memory                  string     `json:"memory,omitempty"`
-	Storage                 string     `json:"storage,omitempty"`
-	Region                  string     `json:"region,omitempty"`
-	CreatedAt               time.Time  `json:"createdAt"`
-	StartedAt               *time.Time `json:"startedAt,omitempty"`
-	IdleTimeoutMinutes      *int       `json:"idleTimeoutMinutes,omitempty"`
-	Schedule                *Schedule  `json:"schedule,omitempty"`
+	Name                    string            `json:"name"`
+	Template                string            `json:"template"`
+	TemplateVersion         string            `json:"templateVersion,omitempty"`
+	TemplateActiveVersion   string            `json:"templateActiveVersion,omitempty"`
+	TemplateUpdateAvailable bool              `json:"templateUpdateAvailable,omitempty"`
+	Phase                   string            `json:"phase"`
+	Image                   string            `json:"image"`
+	Owner                   string            `json:"owner,omitempty"`
+	Persistent              bool              `json:"persistent"`
+	BrowserVSCode           bool              `json:"browserVSCode,omitempty"`
+	JupyterLab              bool              `json:"jupyterLab,omitempty"`
+	Apps                    []string          `json:"apps"`
+	Parameters              map[string]string `json:"parameters,omitempty"`
+	CPU                     string            `json:"cpu,omitempty"`
+	Memory                  string            `json:"memory,omitempty"`
+	GPU                     string            `json:"gpu,omitempty"`
+	Storage                 string            `json:"storage,omitempty"`
+	Region                  string            `json:"region,omitempty"`
+	CreatedAt               time.Time         `json:"createdAt"`
+	StartedAt               *time.Time        `json:"startedAt,omitempty"`
+	IdleTimeoutMinutes      *int              `json:"idleTimeoutMinutes,omitempty"`
+	Schedule                *Schedule         `json:"schedule,omitempty"`
 	// Access is filled by the portal for the requesting user. It carries
 	// presence and owner-approval state; it is never stored on the pod.
 	Access *WorkspaceAccess `json:"access,omitempty"`

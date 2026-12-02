@@ -213,6 +213,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/workspaces/{name}/start", s.start)
 	mux.HandleFunc("POST /api/workspaces/{name}/restart", s.restart)
 	mux.HandleFunc("PUT /api/workspaces/{name}/template", s.updateWorkspaceTemplate)
+	mux.HandleFunc("PUT /api/workspaces/{name}/parameters", s.updateWorkspaceParameters)
 	mux.HandleFunc("PUT /api/workspaces/{name}/schedule", s.updateWorkspaceSchedule)
 	mux.HandleFunc("PUT /api/workspaces/{name}/idle", s.updateWorkspaceIdle)
 	mux.HandleFunc("POST /api/workspaces/{name}/vscode", s.vscode)

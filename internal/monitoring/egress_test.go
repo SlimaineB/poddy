@@ -144,3 +144,37 @@ func TestWorkspaceEgressPrometheusUnavailable(t *testing.T) {
 		t.Fatal("query took too long")
 	}
 }
+
+func TestAggregateEgressGroupsByServiceAndBucket(t *testing.T) {
+	network := []EgressNetwork{
+		{Service: "s3", Bucket: "data", Endpoint: "data.s3.eu-west-3.amazonaws.com", Direction: "egress", Bytes: 1000, Connections: 2, Confidence: "high"},
+		{Service: "s3", Bucket: "data", Endpoint: "data.s3.eu-west-3.amazonaws.com", Direction: "egress", Bytes: 500, Connections: 1, Confidence: "medium"},
+		{Service: "s3", Bucket: "data", Endpoint: "data.s3.eu-west-3.amazonaws.com", Direction: "ingress", Bytes: 200, Confidence: "low"},
+		{Service: "https", Endpoint: "api.example.com", Direction: "egress", Bytes: 300, Connections: 1, Confidence: "high"},
+	}
+	mounts := []EgressMount{{Service: "efs", Bucket: "shared"}}
+
+	summary, groups := aggregateEgress(network, mounts, time.Hour)
+	if summary.Bytes != 2000 || summary.IngressBytes != 200 || summary.EgressBytes != 1800 {
+		t.Fatalf("summary bytes = %+v", summary)
+	}
+	if summary.Connections != 4 || summary.Endpoints != 2 || summary.Services != 3 || summary.Buckets != 2 || summary.Mounts != 1 {
+		t.Fatalf("summary counts = %+v", summary)
+	}
+	if summary.BytesPerSecond != 2000.0/3600.0 {
+		t.Fatalf("summary rate = %v", summary.BytesPerSecond)
+	}
+	if len(groups) != 2 {
+		t.Fatalf("groups = %+v", groups)
+	}
+	first := groups[0]
+	if first.Service != "s3" || first.Bucket != "data" || first.Bytes != 1700 || first.Endpoints != 1 || first.Confidence != "high" {
+		t.Fatalf("s3 group = %+v", first)
+	}
+	if first.IngressBytes != 200 || first.EgressBytes != 1500 || first.Connections != 3 {
+		t.Fatalf("s3 direction/connections = %+v", first)
+	}
+	if groups[1].Service != "https" || groups[1].Bytes != 300 {
+		t.Fatalf("https group = %+v", groups[1])
+	}
+}

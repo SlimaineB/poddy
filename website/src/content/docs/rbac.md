@@ -10,7 +10,7 @@ poddy uses a deliberately small RBAC model stored in PostgreSQL `rbac_documents`
 - **Template owners** manage who can use their templates.
 - **Teams** are named groups of users that can be assigned to templates and carry optional quota defaults.
 - **Regular users** see their own workspaces and the templates assigned to them.
-- **Quotas** cap each user's total workspaces, CPU, memory, and storage. Team quotas provide defaults; user overrides win field by field.
+- **Quotas** cap each user's total workspaces, CPU, memory, storage, and GPU count. Team quotas provide defaults; user overrides win field by field.
 
 Global admins can inspect and manage every workspace, but entering another
 user's workspace interactively requires the owner's approval. See
@@ -105,8 +105,10 @@ Quotas are optional per-user budgets stored in PostgreSQL `user_quotas` and
 `team_quotas`. The RBAC document carries team membership; the ConfigMap remains
 a mirror. The portal checks quotas when a workspace is created and when a volume
 backup is created. Usage includes every workspace owned by the user, running or
-stopped, plus the workspace being created. CPU, memory, and storage are summed
-from the `workspace` container requests and the PVC size. Platform sidecars
+stopped, plus the workspace being created. CPU, memory, and GPU are summed from
+the `workspace` container requests and limits; storage comes from the PVC size.
+Any container resource whose name contains `gpu` counts toward the GPU quota.
+Platform sidecars
 (the agent, browser IDE, and JupyterLab) are fixed overhead and are **not**
 charged against the user's quota, so a 1 CPU workspace fits a 1 CPU quota.
 `maxBackups` caps the number of backups kept for the workspace volume being
@@ -121,7 +123,8 @@ Team quota (set on the team form or `PUT /api/teams/{team}`):
     "maxBackups": 10,
     "cpu": "4",
     "memory": "8Gi",
-    "storage": "50Gi"
+    "storage": "50Gi",
+    "gpu": "2"
   }
 }
 ```
@@ -132,7 +135,8 @@ User override (`PUT /api/user-quotas/{identity}`):
 {
   "maxWorkspaces": 2,
   "maxBackups": 3,
-  "cpu": "2"
+  "cpu": "2",
+  "gpu": "1"
 }
 ```
 
@@ -156,6 +160,9 @@ Rules:
   Existing backups are not removed automatically. Admins bypass the limit.
 - CPU, memory, and storage are non-negative Kubernetes quantities such as
   `500m`, `4`, `8Gi`, or `50Gi`.
+- `gpu` is a non-negative whole number of GPUs, not a Kubernetes resource name.
+  Define the vendor resource (`nvidia.com/gpu`, `amd.com/gpu`, and so on) in the
+  workspace template. Saving custom fields re-checks the projected GPU usage.
 
 `userQuotas` keys may be a plain username/email, `user:<username>`, or
 `email:<email>`, matched case-insensitively. The wildcard `*` is not allowed as
@@ -215,7 +222,7 @@ Trusted local mode (no token, no OIDC) acts as a global admin. A shared token ha
 | `GET /api/users` | admin or template owner | known users and groups for the Users page and autocomplete |
 | `GET /api/teams` | admin or template owner | paginated teams (`page`, `per_page`, `q`); add `summary=1` to omit members; members only for admins |
 | `GET /api/teams/{name}` | admin or template owner | one team with its full member list and quota; members only for admins |
-| `PUT /api/teams/{name}` | admin | body `{"members":[],"quota":{"maxWorkspaces":5,"maxBackups":10,"cpu":"4","memory":"8Gi","storage":"50Gi"}}`; omit `quota` to preserve, send `{}` to clear |
+| `PUT /api/teams/{name}` | admin | body `{"members":[],"quota":{"maxWorkspaces":5,"maxBackups":10,"cpu":"4","memory":"8Gi","storage":"50Gi","gpu":"2"}}`; omit `quota` to preserve, send `{}` to clear |
 | `DELETE /api/teams/{name}` | admin | delete and detach from templates |
 | `GET /api/user-quotas` | admin | list explicit user quota overrides |
 | `PUT /api/user-quotas/{identity}` | admin | set an override; `{}` or all-empty fields remove it |
@@ -225,6 +232,7 @@ Trusted local mode (no token, no OIDC) acts as a global admin. A shared token ha
 | `GET/POST /api/volumes/{name}/backups` | owner or admin | list or create backups for a volume |
 | `DELETE /api/volumes/{name}/backups` | owner or admin | delete a backup object |
 | `POST /api/volumes/{name}/restore` | owner or admin | restore a backup into the source volume or, with `target`/`targetRegion`, another volume the caller can access |
+| `PUT /api/workspaces/{name}/parameters` | owner or admin | update existing template parameters: body `{"parameters":{"gpu":"2"}}`; storage, storage class, and app sidecars are rejected |
 | `PUT /api/workspaces/{name}/ports/{port}/share` | owner or admin | set port sharing to `internal`, `public`, or `off` |
 
 `GET /api/workspaces` is filtered by ownership and workspace shares for non-admins. `POST /api/workspaces` checks template access, records the owner, and prefixes the workspace name with the authenticated username (for example, `alice-my-workspace`) so names are unique per user. The shared token gets a `token-` prefix; trusted local mode without authentication does not prefix. `DELETE /api/workspaces/{name}`, the terminal endpoint, and the local desktop IDE launch endpoints require ownership or admin.

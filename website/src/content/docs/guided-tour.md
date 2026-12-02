@@ -70,7 +70,7 @@ Deployments. That lets HTTP/API traffic and SSH traffic scale independently.
 | **Provider** | An OAuth2 provider configured for workspace credentials, such as GitHub, GitLab, Gitea, or Azure DevOps. |
 | **Connection** | A user's stored token for one provider. Workspaces can require a connection before they start. |
 | **Team** | A named group of identities that can be assigned to templates and carry quota defaults. |
-| **Quota** | A per-user cap on workspaces, CPU, memory, and storage. Team quotas are defaults; user overrides win field by field. |
+| **Quota** | A per-user cap on workspaces, CPU, memory, storage, and GPU count. Team quotas are defaults; user overrides win field by field. |
 | **Share link** | A signed link that exposes a workspace port internally or publicly. |
 | **Audit event** | An append-only record of a sensitive action, such as workspace creation, terminal use, or access changes. |
 
@@ -83,7 +83,7 @@ Deployments. That lets HTTP/API traffic and SSH traffic scale independently.
   single-operator deployment.
 - **Access.** Global admins, auditors, template owners, teams, and per-template
   users/teams.
-- **Quotas.** Workspaces, CPU, memory, and storage per user, with team defaults.
+- **Quotas.** Workspaces, CPU, memory, storage, and GPU count per user, with team defaults.
 - **Storage.** StorageClass, ephemeral vs persistent homes, and S3 backups.
 - **Network.** Ingress, TLS, LoadBalancer or NodePort SSH, registry mirrors, and
   port sharing policy.

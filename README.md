@@ -25,8 +25,8 @@ poddy gives every developer a persistent Linux workspace on Kubernetes. They ope
 | **Web portal** | Create, stop, start, restart, inspect, and delete workspaces. Search, pagination, topology, and a world map for multi-region deployments. |
 | **Real terminals and IDEs** | Browser terminal, VS Code Web, VS Code/Cursor Remote-SSH, JetBrains Gateway, JupyterLab, and manual SSH. |
 | **Persistent homes** | PVC per workspace, ephemeral storage when you do not need persistence, per-user dotfiles, and backup/restore to S3-compatible storage. |
-| **Templates** | Reusable workspace definitions with images, CPU/memory/storage parameters, sidecars, environment variables, links, and external-auth requirements. |
-| **Team access** | OIDC/SSO or a shared token, global admins, read-only auditors, template owners, teams, per-template access, workspace ownership, and quotas. |
+| **Templates** | Reusable workspace definitions with images, CPU/memory/GPU/storage parameters, sidecars, environment variables, links, and external-auth requirements. |
+| **Team access** | OIDC/SSO or a shared token, global admins, read-only auditors, template owners, teams, per-template access, workspace ownership, and CPU/memory/GPU/storage quotas. |
 | **External auth** | Connect GitHub, GitLab, Gitea, Azure DevOps, Bitbucket, or generic OAuth2 accounts. Refreshed tokens are injected into workspaces and used by Git automatically. |
 | **Secrets** | Encrypted environment variables and secrets at template, team, user, and workspace scope. |
 | **Multi-region** | One central hub and isolated region managers connected by outbound tunnels. No VPN peering or hub-to-region inbound access. |

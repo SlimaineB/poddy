@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"encoding/json"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -26,6 +27,7 @@ func toWorkspace(pod *corev1.Pod) Workspace {
 		phase = "Terminating"
 	}
 	cpu, memory := resourceRequests(pod.Spec)
+	gpu := gpuRequests(pod.Spec)
 	return Workspace{
 		Name:               pod.Labels[labelWorkspace],
 		Template:           pod.Labels[labelTemplate],
@@ -37,8 +39,10 @@ func toWorkspace(pod *corev1.Pod) Workspace {
 		BrowserVSCode:      hasContainer(pod, BrowserVSCodeContainer),
 		JupyterLab:         hasContainer(pod, JupyterLabContainer),
 		Apps:               appsFromAnnotations(pod.Annotations),
+		Parameters:         parametersFromAnnotations(pod.Annotations),
 		CPU:                quantityString(cpu),
 		Memory:             quantityString(memory),
+		GPU:                quantityString(gpu),
 		Storage:            storageFromPod(pod),
 		CreatedAt:          pod.CreationTimestamp.Time,
 		StartedAt:          workspaceStartedAt(pod),
@@ -62,6 +66,7 @@ func scheduleFromPod(pod *corev1.Pod) *Schedule {
 
 func workspaceFromState(state WorkspaceState, phase string) Workspace {
 	cpu, memory := resourceRequests(state.Spec)
+	gpu := gpuRequests(state.Spec)
 	apps := state.Apps
 	if apps == nil {
 		apps = appsFromAnnotations(state.Annotations)
@@ -81,8 +86,10 @@ func workspaceFromState(state WorkspaceState, phase string) Workspace {
 		BrowserVSCode:      hasContainerSpec(state.Spec, BrowserVSCodeContainer),
 		JupyterLab:         hasContainerSpec(state.Spec, JupyterLabContainer),
 		Apps:               apps,
+		Parameters:         copyStringMap(state.Parameters),
 		CPU:                quantityString(cpu),
 		Memory:             quantityString(memory),
+		GPU:                quantityString(gpu),
 		Storage:            state.Storage,
 		CreatedAt:          state.CreatedAt,
 		IdleTimeoutMinutes: cloneInt(idleTimeout),
@@ -108,6 +115,34 @@ func resourceRequests(spec corev1.PodSpec) (cpu, memory resource.Quantity) {
 		}
 	}
 	return cpu, memory
+}
+
+func gpuRequests(spec corev1.PodSpec) resource.Quantity {
+	var total resource.Quantity
+	hasWorkspace := hasContainerSpec(spec, ContainerName)
+	for _, container := range spec.Containers {
+		if hasWorkspace && container.Name != ContainerName {
+			continue
+		}
+		for name, quantity := range container.Resources.Requests {
+			if isGPUResource(name) {
+				total.Add(quantity)
+			}
+		}
+		for name, quantity := range container.Resources.Limits {
+			if !isGPUResource(name) {
+				continue
+			}
+			if _, ok := container.Resources.Requests[name]; !ok {
+				total.Add(quantity)
+			}
+		}
+	}
+	return total
+}
+
+func isGPUResource(name corev1.ResourceName) bool {
+	return strings.Contains(strings.ToLower(string(name)), "gpu")
 }
 
 func quantityString(quantity resource.Quantity) string {

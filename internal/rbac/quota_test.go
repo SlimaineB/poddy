@@ -12,7 +12,7 @@ func quotaIntPtr(value int) *int {
 }
 
 func TestQuotaValidate(t *testing.T) {
-	valid := Quota{MaxWorkspaces: quotaIntPtr(0), CPU: "500m", Memory: "1Gi", Storage: "5Gi"}
+	valid := Quota{MaxWorkspaces: quotaIntPtr(0), CPU: "500m", Memory: "1Gi", Storage: "5Gi", GPU: "2"}
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid quota rejected: %v", err)
 	}
@@ -29,6 +29,8 @@ func TestQuotaValidate(t *testing.T) {
 		"invalid cpu":         {CPU: "nope"},
 		"negative memory":     {Memory: "-1Gi"},
 		"invalid storage":     {Storage: "1GB!"},
+		"invalid gpu":         {GPU: "nope"},
+		"fractional gpu":      {GPU: "1.5"},
 	} {
 		if err := quota.Validate(); err == nil {
 			t.Fatalf("%s quota accepted", name)
@@ -46,6 +48,7 @@ func TestEffectiveQuotaUsesUserOverrideAndMostPermissiveTeam(t *testing.T) {
 					CPU:           "2",
 					Memory:        "4Gi",
 					Storage:       "10Gi",
+					GPU:           "1",
 				},
 			},
 			"frontend": {
@@ -55,6 +58,7 @@ func TestEffectiveQuotaUsesUserOverrideAndMostPermissiveTeam(t *testing.T) {
 					CPU:           "1",
 					Memory:        "8Gi",
 					Storage:       "5Gi",
+					GPU:           "4",
 				},
 			},
 		},
@@ -78,6 +82,9 @@ func TestEffectiveQuotaUsesUserOverrideAndMostPermissiveTeam(t *testing.T) {
 	}
 	if got.Storage != "10Gi" {
 		t.Fatalf("storage = %q", got.Storage)
+	}
+	if got.GPU != "4" {
+		t.Fatalf("gpu = %q", got.GPU)
 	}
 }
 
@@ -148,12 +155,14 @@ func TestQuotaCheck(t *testing.T) {
 		CPU:           "2",
 		Memory:        "4Gi",
 		Storage:       "10Gi",
+		GPU:           "2",
 	}
 	usage := Usage{
 		Workspaces: 2,
 		CPU:        resource.MustParse("2"),
 		Memory:     resource.MustParse("4Gi"),
 		Storage:    resource.MustParse("10Gi"),
+		GPU:        resource.MustParse("2"),
 	}
 	if err := quota.Check(usage); err != nil {
 		t.Fatalf("usage at limit rejected: %v", err)
@@ -168,6 +177,7 @@ func TestQuotaCheck(t *testing.T) {
 		{"cpu", Usage{CPU: resource.MustParse("3")}, "CPU quota"},
 		{"memory", Usage{Memory: resource.MustParse("5Gi")}, "memory quota"},
 		{"storage", Usage{Storage: resource.MustParse("11Gi")}, "storage quota"},
+		{"gpu", Usage{GPU: resource.MustParse("3")}, "GPU quota"},
 	}
 	for _, tc := range cases {
 		err := quota.Check(tc.usage)
