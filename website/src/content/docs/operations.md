@@ -167,7 +167,7 @@ Then verify:
 ### Workspace changes after upgrade
 
 - **Agent changes**: existing workspaces need a stop/start to receive the new
-  in-workspace agent settings or sidecar layout. Stop and start them during a
+  in-workspace agent settings. Stop and start them during a
   maintenance window.
 - **SSH CA or `ssh.requireAgent` changes**: the CA line and agent settings are
   applied when a workspace is created or restarted. Restart existing workspaces.

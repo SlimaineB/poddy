@@ -2,11 +2,12 @@ package templates
 
 import (
 	"fmt"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 )
 
-func validateWorkspacePod(pod *corev1.Pod, expectedPVC string) error {
+func validateWorkspacePod(pod *corev1.Pod, expectedPVC string, allowPrivileged bool) error {
 	if pod.Spec.HostNetwork {
 		return fmt.Errorf("hostNetwork is not allowed")
 	}
@@ -39,16 +40,21 @@ func validateWorkspacePod(pod *corev1.Pod, expectedPVC string) error {
 		case volume.EmptyDir != nil:
 		case volume.ConfigMap != nil:
 		case volume.PersistentVolumeClaim != nil:
-			if expectedPVC == "" {
-				return fmt.Errorf("persistent volume claim %q is not allowed for ephemeral storage", volume.Name)
+			claim := strings.TrimSpace(volume.PersistentVolumeClaim.ClaimName)
+			if claim == "" {
+				return fmt.Errorf("volume %q has an empty claim name", volume.Name)
 			}
-			if volume.PersistentVolumeClaim.ClaimName != expectedPVC {
+			if claim == expectedPVC {
+				continue
+			}
+			// Workspace claims use the poddy- prefix. A template may mount a
+			// pre-existing custom claim, but never another workspace's volume.
+			if strings.HasPrefix(claim, "poddy-") {
 				return fmt.Errorf("volume %q must use claim %q", volume.Name, expectedPVC)
 			}
 		case volume.HostPath != nil:
 			return fmt.Errorf("hostPath volume %q is not allowed", volume.Name)
 		case volume.Secret != nil:
-			return fmt.Errorf("secret volume %q is not allowed", volume.Name)
 		case volume.Projected != nil:
 			return fmt.Errorf("projected volume %q is not allowed", volume.Name)
 		default:
@@ -60,14 +66,14 @@ func validateWorkspacePod(pod *corev1.Pod, expectedPVC string) error {
 	containers = append(containers, pod.Spec.InitContainers...)
 	containers = append(containers, pod.Spec.Containers...)
 	for _, container := range containers {
-		if err := validateWorkspaceContainer(container, seenVolumes); err != nil {
+		if err := validateWorkspaceContainer(container, seenVolumes, allowPrivileged); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func validateWorkspaceContainer(container corev1.Container, volumes map[string]bool) error {
+func validateWorkspaceContainer(container corev1.Container, volumes map[string]bool, allowPrivileged bool) error {
 	for _, port := range container.Ports {
 		if port.HostPort != 0 || port.HostIP != "" {
 			return fmt.Errorf("container %q must not use hostPort/hostIP", container.Name)
@@ -97,19 +103,19 @@ func validateWorkspaceContainer(container corev1.Container, volumes map[string]b
 	if security == nil {
 		return nil
 	}
-	if security.Privileged != nil && *security.Privileged {
-		return fmt.Errorf("container %q must not be privileged", container.Name)
+	if security.Privileged != nil && *security.Privileged && !allowPrivileged {
+		return fmt.Errorf("container %q must not be privileged (set allowPrivileged: true in template.yaml to opt in)", container.Name)
 	}
-	if security.ProcMount != nil && *security.ProcMount != corev1.DefaultProcMount {
+	if security.ProcMount != nil && *security.ProcMount != corev1.DefaultProcMount && !allowPrivileged {
 		return fmt.Errorf("container %q must not override procMount", container.Name)
 	}
-	if security.SeccompProfile != nil && security.SeccompProfile.Type == corev1.SeccompProfileTypeUnconfined {
+	if security.SeccompProfile != nil && security.SeccompProfile.Type == corev1.SeccompProfileTypeUnconfined && !allowPrivileged {
 		return fmt.Errorf("container %q must not use an unconfined seccomp profile", container.Name)
 	}
 	if security.WindowsOptions != nil && security.WindowsOptions.HostProcess != nil && *security.WindowsOptions.HostProcess {
 		return fmt.Errorf("container %q must not use Windows hostProcess", container.Name)
 	}
-	if security.Capabilities != nil && len(security.Capabilities.Add) > 0 {
+	if security.Capabilities != nil && len(security.Capabilities.Add) > 0 && !allowPrivileged {
 		return fmt.Errorf("container %q must not add capabilities", container.Name)
 	}
 	return nil

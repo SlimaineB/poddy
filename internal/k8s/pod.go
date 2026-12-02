@@ -44,6 +44,7 @@ func toWorkspace(pod *corev1.Pod) Workspace {
 		Memory:             quantityString(memory),
 		GPU:                quantityString(gpu),
 		Storage:            storageFromPod(pod),
+		WorkspacePath:      workspacePathFromPod(pod),
 		CreatedAt:          pod.CreationTimestamp.Time,
 		StartedAt:          workspaceStartedAt(pod),
 		IdleTimeoutMinutes: idleTimeoutFromAnnotations(pod.Annotations),
@@ -91,6 +92,7 @@ func workspaceFromState(state WorkspaceState, phase string) Workspace {
 		Memory:             quantityString(memory),
 		GPU:                quantityString(gpu),
 		Storage:            state.Storage,
+		WorkspacePath:      workspacePathFromState(state),
 		CreatedAt:          state.CreatedAt,
 		IdleTimeoutMinutes: cloneInt(idleTimeout),
 		Schedule:           cloneSchedule(state.Schedule),
@@ -100,7 +102,7 @@ func workspaceFromState(state WorkspaceState, phase string) Workspace {
 
 func resourceRequests(spec corev1.PodSpec) (cpu, memory resource.Quantity) {
 	// Quotas and workspace summaries describe the user-controlled workspace
-	// container. Platform sidecars (agent, browser IDE, JupyterLab) are fixed
+	// container. Platform sidecars (browser IDE, JupyterLab) are fixed
 	// overhead and must not make a 1 CPU workspace fail a 1 CPU quota.
 	hasWorkspace := hasContainerSpec(spec, ContainerName)
 	for _, container := range spec.Containers {
@@ -150,6 +152,35 @@ func quantityString(quantity resource.Quantity) string {
 		return ""
 	}
 	return quantity.String()
+}
+
+func workspacePathFromPod(pod *corev1.Pod) string {
+	if pod != nil {
+		if value := strings.TrimSpace(pod.Annotations[annotationWorkspacePath]); value != "" {
+			return value
+		}
+		if container := containerByName(pod, ContainerName); container != nil {
+			if value := strings.TrimSpace(container.WorkingDir); value != "" {
+				return value
+			}
+		}
+	}
+	return WorkspacePath
+}
+
+func workspacePathFromState(state WorkspaceState) string {
+	if value := strings.TrimSpace(state.WorkspacePath); value != "" {
+		return value
+	}
+	for _, container := range state.Spec.Containers {
+		if container.Name != ContainerName {
+			continue
+		}
+		if value := strings.TrimSpace(container.WorkingDir); value != "" {
+			return value
+		}
+	}
+	return WorkspacePath
 }
 
 func storageFromPod(pod *corev1.Pod) string {

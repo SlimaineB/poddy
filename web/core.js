@@ -642,10 +642,14 @@ function regionSlug(name) {
 function sshAlias(name, region) {
   return region ? `poddy-ssh-${regionSlug(region)}-${name}` : `poddy-ssh-${name}`;
 }
+function workspaceHome(workspace) {
+  const value = typeof workspace === "string" ? "" : workspace.workspacePath;
+  return typeof value === "string" && value.startsWith("/") ? value : "/home/dev";
+}
 function vscodeURL(workspace) {
   const name = typeof workspace === "string" ? workspace : workspace.name;
   const region = typeof workspace === "string" ? "" : workspace.region;
-  return `vscode://vscode-remote/ssh-remote+${sshAlias(name, region)}/home/dev?windowId=_blank`;
+  return `vscode://vscode-remote/ssh-remote+${sshAlias(name, region)}${workspaceHome(workspace)}?windowId=_blank`;
 }
 function gatewayURL(workspace, alias) {
   const name = typeof workspace === "string" ? workspace : workspace.name;
@@ -655,7 +659,7 @@ function gatewayURL(workspace, alias) {
     host: alias || sshAlias(name, region),
     port: "22",
     user: "dev",
-    projectPath: "/home/dev",
+    projectPath: workspaceHome(workspace),
   });
   return `jetbrains-gateway://connect#${params.toString()}`;
 }

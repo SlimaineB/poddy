@@ -22,6 +22,7 @@ var templateManagedAnnotations = []string{
 	annotationIdleTimeout,
 	annotationStorage,
 	annotationStorageClass,
+	annotationWorkspacePath,
 	annotationPortalURL,
 	annotationTemplateVersion,
 }
@@ -179,6 +180,7 @@ func (m *Manager) buildUpdatedPod(ctx context.Context, name string, state Worksp
 		storageClass = state.StorageClass
 	}
 	setAnnotation(pod.Annotations, annotationStorageClass, storageClass)
+	setAnnotation(pod.Annotations, annotationWorkspacePath, resolved.workspacePath)
 	setAnnotation(pod.Annotations, annotationPortalURL, state.PortalURL)
 	if len(resolved.params) > 0 {
 		if raw, err := json.Marshal(resolved.params); err == nil {

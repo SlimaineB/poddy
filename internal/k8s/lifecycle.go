@@ -346,6 +346,7 @@ func (m *Manager) podFromState(state WorkspaceState) *corev1.Pod {
 		pod.Annotations = map[string]string{}
 	}
 	delete(pod.Annotations, annotationState)
+	setAnnotation(pod.Annotations, annotationWorkspacePath, workspacePathFromState(state))
 	setIdleTimeoutAnnotation(pod.Annotations, state.IdleTimeoutMinutes)
 	if state.Owner != "" {
 		pod.Annotations[annotationOwner] = state.Owner
@@ -380,6 +381,7 @@ func (m *Manager) stateForPod(ctx context.Context, pod *corev1.Pod) WorkspaceSta
 		CreatedAt:       pod.CreationTimestamp.Time,
 		Storage:         pod.Annotations[annotationStorage],
 		StorageClass:    pod.Annotations[annotationStorageClass],
+		WorkspacePath:   workspacePathFromPod(pod),
 		Parameters:      parametersFromAnnotations(pod.Annotations),
 		Apps:            appsFromAnnotations(pod.Annotations),
 		Schedule:        scheduleFromPod(pod),

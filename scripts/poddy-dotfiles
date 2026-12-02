@@ -5,7 +5,7 @@ url=${PODDY_DOTFILES_URL:-}
 [ -n "$url" ] || exit 0
 branch=${PODDY_DOTFILES_BRANCH:-main}
 [ -n "$branch" ] || branch=main
-home=/home/dev
+home=${PODDY_WORKSPACE_PATH:-/home/dev}
 log=/tmp/poddy-dotfiles.log
 
 tmp=$(mktemp -d /tmp/poddy-dotfiles.XXXXXX)

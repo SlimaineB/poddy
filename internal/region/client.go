@@ -54,6 +54,7 @@ type WorkspaceInfo struct {
 	Phase                   string               `json:"phase"`
 	Image                   string               `json:"image"`
 	Owner                   string               `json:"owner"`
+	WorkspacePath           string               `json:"workspacePath,omitempty"`
 	Persistent              bool                 `json:"persistent"`
 	BrowserVSCode           bool                 `json:"browserVSCode"`
 	JupyterLab              bool                 `json:"jupyterLab"`

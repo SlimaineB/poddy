@@ -34,7 +34,6 @@ import (
 const (
 	AppName                = "poddy"
 	ContainerName          = "workspace"
-	AgentContainerName     = "poddy-agent"
 	BrowserVSCodeContainer = "code-server"
 	JupyterLabContainer    = "jupyterlab"
 	WorkspacePath          = "/home/dev"
@@ -65,7 +64,6 @@ const (
 	envAgentToken       = "PODDY_AGENT_TOKEN" // #nosec G101 -- Environment variable name, not a credential.
 	envAgentTokenFile   = "PODDY_AGENT_TOKEN_FILE"
 	envAgentRefreshFile = "PODDY_AGENT_REFRESH_FILE"
-	envAgentSidecar     = "PODDY_AGENT_SIDECAR"
 )
 
 var (
@@ -93,6 +91,7 @@ type Workspace struct {
 	Memory                  string            `json:"memory,omitempty"`
 	GPU                     string            `json:"gpu,omitempty"`
 	Storage                 string            `json:"storage,omitempty"`
+	WorkspacePath           string            `json:"workspacePath,omitempty"`
 	Region                  string            `json:"region,omitempty"`
 	CreatedAt               time.Time         `json:"createdAt"`
 	StartedAt               *time.Time        `json:"startedAt,omitempty"`
@@ -163,7 +162,6 @@ type Manager struct {
 	Environment         EnvironmentFunc
 	Dotfiles            DotfilesFunc
 	AgentURL            string
-	AgentImage          string
 	AgentToken          WorkspaceTokenFunc
 	AgentTokenTTL       time.Duration
 
@@ -524,12 +522,13 @@ func (m *Manager) GetWorkspacePod(ctx context.Context, name string) (Workspace, 
 }
 
 type resolvedCreate struct {
-	templateName string
-	template     *templates.Template
-	params       map[string]string
-	storage      string
-	apps         []string
-	pod          *corev1.Pod
+	templateName  string
+	template      *templates.Template
+	params        map[string]string
+	storage       string
+	workspacePath string
+	apps          []string
+	pod           *corev1.Pod
 }
 
 func (m *Manager) resolveCreate(req CreateRequest) (resolvedCreate, error) {
@@ -582,6 +581,10 @@ func (m *Manager) resolveTemplate(req CreateRequest, templateName string, tmpl *
 	}
 	storage := params["storage"]
 
+	workspacePath, err := tmpl.ResolveWorkspacePath(params)
+	if err != nil {
+		return resolvedCreate{}, err
+	}
 	image := req.Image
 	if image == "" {
 		image = tmpl.Image
@@ -594,6 +597,7 @@ func (m *Manager) resolveTemplate(req CreateRequest, templateName string, tmpl *
 		Image:          image,
 		Parameters:     params,
 		Storage:        storage,
+		WorkspacePath:  workspacePath,
 		AuthorizedKeys: strings.Join(m.authorizedKeysFor(req.Owner), "\n"),
 	}
 	pod, err := tmpl.Render(data)
@@ -605,17 +609,14 @@ func (m *Manager) resolveTemplate(req CreateRequest, templateName string, tmpl *
 	if !hasContainer(pod, ContainerName) {
 		return resolvedCreate{}, fmt.Errorf("template %q must define a container named %q", templateName, ContainerName)
 	}
-	wssAgent := m.AgentURL != "" && m.AgentToken != nil
-	if m.AgentImage != "" && wssAgent {
-		upsertAgentSidecar(pod, m.agentSidecarImage(), m.AgentURL, req.Name, AgentTokenSecretName(req.Name))
-	}
 	return resolvedCreate{
-		templateName: templateName,
-		template:     tmpl,
-		params:       params,
-		storage:      storage,
-		apps:         apps,
-		pod:          pod,
+		templateName:  templateName,
+		template:      tmpl,
+		params:        params,
+		storage:       storage,
+		workspacePath: workspacePath,
+		apps:          apps,
+		pod:           pod,
 	}, nil
 }
 
@@ -762,6 +763,7 @@ func (m *Manager) create(ctx context.Context, req CreateRequest) (Workspace, err
 	setAnnotation(pod.Annotations, annotationTemplateVersion, tmpl.Version)
 	setAnnotation(pod.Annotations, annotationStorage, storage)
 	setAnnotation(pod.Annotations, annotationStorageClass, params["storageClass"])
+	setAnnotation(pod.Annotations, annotationWorkspacePath, resolved.workspacePath)
 	setAnnotation(pod.Annotations, annotationPortalURL, req.PortalURL)
 	if params != nil {
 		if raw, err := json.Marshal(params); err == nil {

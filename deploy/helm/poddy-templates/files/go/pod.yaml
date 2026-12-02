@@ -5,4 +5,4 @@ spec:
     - name: workspace
       env:
         - name: GOPATH
-          value: /home/dev/go
+          value: {{ printf "%s/go" .WorkspacePath | quote }}

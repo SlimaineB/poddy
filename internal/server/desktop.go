@@ -39,6 +39,7 @@ type desktopPayload struct {
 	ConnectTicket           string `json:"connectTicket,omitempty"`
 	Transport               string `json:"transport,omitempty"`
 	Workspace               string `json:"workspace"`
+	WorkspacePath           string `json:"workspacePath,omitempty"`
 	WorkspacePhase          string `json:"workspacePhase,omitempty"`
 	Template                string `json:"template,omitempty"`
 	TemplateVersion         string `json:"templateVersion,omitempty"`
@@ -77,6 +78,7 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 	owner := ""
 	admin := s.isAdmin(id, cfg)
 	workspacePhase := ""
+	workspacePath := ""
 	templateName := ""
 	templateVersion := ""
 	templateActiveVersion := ""
@@ -92,6 +94,7 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 		}
 		owner = info.Owner
 		workspacePhase = info.Phase
+		workspacePath = info.WorkspacePath
 		templateName = info.Template
 		templateVersion = info.TemplateVersion
 		templateActiveVersion = info.TemplateActiveVersion
@@ -123,6 +126,7 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 		owner = decision.Owner
 		if workspace, err := s.Workspaces.GetWorkspace(r.Context(), name); err == nil {
 			workspacePhase = workspace.Phase
+			workspacePath = workspace.WorkspacePath
 			templateName = workspace.Template
 			templateVersion = workspace.TemplateVersion
 			templateActiveVersion = workspace.TemplateActiveVersion
@@ -173,6 +177,7 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 		ConnectTicket:           connectTicket,
 		Transport:               transport,
 		Workspace:               name,
+		WorkspacePath:           workspacePath,
 		WorkspacePhase:          workspacePhase,
 		Template:                templateName,
 		TemplateVersion:         templateVersion,

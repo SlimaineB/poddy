@@ -38,6 +38,7 @@ type WorkspaceState struct {
 	Persistent         bool              `json:"persistent,omitempty" yaml:"persistent,omitempty"`
 	Storage            string            `json:"storage,omitempty" yaml:"storage,omitempty"`
 	StorageClass       string            `json:"storageClass,omitempty" yaml:"storageClass,omitempty"`
+	WorkspacePath      string            `json:"workspacePath,omitempty" yaml:"workspacePath,omitempty"`
 	Parameters         map[string]string `json:"parameters,omitempty" yaml:"parameters,omitempty"`
 	Apps               []string          `json:"apps,omitempty" yaml:"apps,omitempty"`
 	Schedule           *Schedule         `json:"schedule,omitempty" yaml:"schedule,omitempty"`

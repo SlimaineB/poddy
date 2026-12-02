@@ -38,13 +38,11 @@ The extension follows this value automatically; users do not choose a mode. It
 sends a short-lived desktop ticket to `/api/desktop/ssh`, and the portal opens
 the TCP stream. This works without a public SSH Service.
 
-The workspace runs `poddy-agent` inside the main workspace container by default.
-It opens an outbound WebSocket to the portal and multiplexes TCP streams back to
-the workspace's loopback SSH port. The portal never accepts an inbound connection
+The workspace runs `poddy-agent` inside the main workspace container. It opens
+an outbound WebSocket to the portal and multiplexes TCP streams back to the
+workspace's loopback SSH port. The portal never accepts an inbound connection
 from the workspace, and the agent only permits `127.0.0.1:22`, `localhost:22`,
-or `[::1]:22`. The agent shares the workspace cgroup; set
-`ssh.agent.sidecar=true` to run it in a dedicated sidecar with its own memory
-limit and keep the tunnel alive when the workspace OOMs.
+or `[::1]:22`. The agent shares the workspace cgroup with `sshd`.
 
 Desktop IDEs use the transport above: VS Code and Cursor through the Poddy
 extension, and PyCharm through JetBrains Gateway and the generated SSH config.
@@ -57,7 +55,7 @@ server and remote extensions survive stop/start and restarts. With
 `storage: ""` (ephemeral home) the pod uses an `emptyDir`, so VS Code downloads
 and installs the server again after each restart. Choose a persistent home size
 in the create dialog when you use desktop VS Code. The browser IDE sidecar
-stores its state in `/home/dev/.openvscode-server` and runs as UID 1000, so it
+stores its state in `<workspacePath>/.openvscode-server` and runs as UID 1000, so it
 follows the same persistence rule.
 
 The portal signs a workspace-bound agent token and stores it in a per-workspace
@@ -84,24 +82,27 @@ repository's `docker/workspace/base/Dockerfile` builds and installs the agent,
 and `scripts/poddy-ssh-start` launches it before `sshd`. The bundled workspace
 images already include it.
 
-Set `ssh.agent.sidecar=true` to run the agent in a dedicated sidecar instead.
-The sidecar uses the portal image, so custom workspace images do not need the
-agent; set `ssh.agent.image` to use a different image, which must contain
-`/usr/local/bin/poddy-agent`. If an image cannot include the agent and you do
-not use the sidecar, set `ssh.requireAgent=false` to keep the Kubernetes
-port-forward fallback.
+If an image cannot include the agent, set `ssh.requireAgent=false` to keep the
+Kubernetes port-forward fallback.
 
 ## Memory pressure
 
-`sshd` and, by default, `poddy-agent` share the workspace container's cgroup, so
-a memory spike can OOM-kill either process and disconnect active sessions. Poddy
-does not grant the workspace extra capabilities or change OOM scores to prevent
-this. The agent reconnects when the workspace recovers; SSH sessions themselves
-are not resumable and must be reconnected. Set `ssh.agent.sidecar=true` to give
-the agent its own memory limit so the tunnel survives a workspace OOM kill.
+`sshd`, the agent, and user processes share the workspace container's cgroup.
+To keep `sshd` alive when memory runs out, `poddy-ssh-start` routes SSH sessions
+through `poddy-shell`, which raises the session's OOM score to 1000. With the
+default capabilities, `sshd` and the in-workspace agent stay at 0, so the kernel
+prefers killing user workloads. If the workspace container has
+`CAP_SYS_RESOURCE` (a trusted template can add it with `allowPrivileged: true`),
+the start script lowers both to -1000 for maximum protection.
 
-Use workspace CPU/memory requests and limits, and avoid unbounded builds or
-processes in the workspace. The workspace image must still run
+This keeps the SSH listener alive and lets new sessions connect after the spike,
+but a session whose own shell or IDE server is killed still disconnects. SSH
+sessions are not resumable. Use workspace CPU/memory requests and limits, avoid
+unbounded builds, and keep a persistent home so tool state survives restarts.
+
+Custom images should install `poddy-shell` and make it the `dev` login shell at
+build time when the root filesystem is read-only; otherwise `poddy-ssh-start`
+updates `/etc/passwd` at runtime. The workspace image must still run
 `scripts/poddy-ssh-start` (or an equivalent entrypoint) to prepare
 `authorized_keys` and start `sshd`.
 
@@ -303,12 +304,6 @@ ssh:
 
   agent:
     enabled: true
-    # Agent runs in the workspace container by default. Set true for an
-    # isolated sidecar with its own memory limit.
-    sidecar: false
-    # Only used when sidecar=true. Defaults to the portal image, which contains
-    # /usr/local/bin/poddy-agent.
-    image: ""
     port: 8091
     tokenTtl: 1h
     # url: ""  # defaults to http://<fullname>-agent.<namespace>.svc:<port>
@@ -336,8 +331,8 @@ up the CA Secret if you need certificates issued before a restore to remain vali
 ## Multi-region
 
 The hub portal is the only SSH entry point. Region managers run with
-`regionManager.enabled=true`, do not listen for SSH, and never require an agent
-sidecar. The hub reaches a region workspace through the region manager's
+`regionManager.enabled=true`, do not listen for SSH, and never run the agent.
+The hub reaches a region workspace through the region manager's
 outbound tunnel: it opens a `tcp:<workspace>:22` stream, the region manager
 port-forwards to the pod, and the SSH session is spliced end to end.
 
@@ -370,14 +365,12 @@ multi-region workspaces use the same `~/.ssh/config` block.
   workspace Secret, and are workspace-scoped; a token cannot be retargeted at
   another workspace.
 - Workspace host keys are stored in the persistent home at
-  `/home/dev/.ssh/poddy_ssh_host_ed25519_key`, and generated SSH configs use
-  `StrictHostKeyChecking accept-new` instead of disabling verification. The
+  `<workspacePath>/.ssh/poddy_ssh_host_ed25519_key`, and generated SSH configs
+  use `StrictHostKeyChecking accept-new` instead of disabling verification. The
   first connection pins the key; a later change is rejected. Custom templates
-  without a persistent `/home/dev` lose that pin across pod recreation.
+  without a persistent workspace home lose that pin across pod recreation.
 - The workspace container already runs as root for `sshd`, and `dev` has
-  passwordless sudo. If you use `ssh.agent.sidecar=true` with the portal image,
-  add its pull Secret to `workspace.imagePullSecrets` so workspace nodes can
-  start the sidecar.
+  passwordless sudo.
 - `ssh.requireAgent=true` removes the Kubernetes port-forward fallback. Keep it
   enabled in production. The Helm chart only grants the portal
   `pods/portforward` when `ssh.requireAgent=false`.

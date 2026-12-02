@@ -73,8 +73,8 @@ dizaines de workspaces / sessions simultanées. À retravailler avant montée en
 ## Fiabilité SSH
 
 - [x] Rendre le process sshd plus fiable pendant les pics mémoire.
-- [x] Isoler l'agent dans un sidecar.
-- [x] Retirer la protection OOM de sshd (plus de `SYS_RESOURCE`); accepter la reconnexion après un OOM.
+- [x] Supprimer l'option sidecar de l'agent.
+- [x] Protéger sshd via `poddy-shell` (score OOM des sessions).
 - [ ] Remplacer sshd par un serveur d'exécution dans le conteneur principal.
 
 ## Port forwarding

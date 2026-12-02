@@ -44,10 +44,11 @@ type cliMe struct {
 }
 
 type cliWorkspace struct {
-	Name   string `json:"name"`
-	Phase  string `json:"phase"`
-	Owner  string `json:"owner"`
-	Region string `json:"region"`
+	Name          string `json:"name"`
+	Phase         string `json:"phase"`
+	Owner         string `json:"owner"`
+	Region        string `json:"region"`
+	WorkspacePath string `json:"workspacePath,omitempty"`
 }
 
 type cliPortalConfig struct {

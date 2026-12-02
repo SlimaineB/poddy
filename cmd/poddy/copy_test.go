@@ -38,6 +38,25 @@ func TestParseCopySpec(t *testing.T) {
 	}
 }
 
+func TestResolveCopyPath(t *testing.T) {
+	cases := []struct {
+		value string
+		home  string
+		want  string
+	}{
+		{"~/data", "/home/alice", "/home/alice/data"},
+		{"data", "/home/alice", "/home/alice/data"},
+		{"~", "/home/alice", "/home/alice"},
+		{"/abs", "/home/alice", "/abs"},
+		{"~/data", "", "/home/dev/data"},
+	}
+	for _, test := range cases {
+		if got := resolveCopyPath(test.value, test.home); got != test.want {
+			t.Fatalf("resolveCopyPath(%q, %q) = %q, want %q", test.value, test.home, got, test.want)
+		}
+	}
+}
+
 func TestPosixQuote(t *testing.T) {
 	if got := posixQuote("a b'c"); got != `'a b'"'"'c'` {
 		t.Fatalf("posixQuote() = %q", got)

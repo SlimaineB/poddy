@@ -31,7 +31,6 @@ var (
 	reserved = map[string]bool{
 		"GIT_ASKPASS":             true,
 		"GIT_TERMINAL_PROMPT":     true,
-		"PODDY_AGENT_SIDECAR":     true,
 		"PODDY_AGENT_TOKEN":       true,
 		"PODDY_AGENT_URL":         true,
 		"PODDY_EXTERNAL_AUTH_IDS": true,

@@ -5,7 +5,7 @@ VS Code and Cursor extension for Poddy. It handles the
 link opened by the Poddy **VS Code** or **Cursor** button: it creates one
 dedicated machine key, enrolls the public key, writes a single
 `Host poddy-desktop-*` block to the real `~/.ssh/config`, waits for the
-workspace to accept SSH, and opens Remote-SSH on `/home/dev`. Legacy
+workspace to accept SSH, and opens Remote-SSH in the workspace home directory (default `/home/dev`). Legacy
 per-workspace blocks and `poddy_*_ed25519` keys are removed automatically.
 When the workspace is behind the active template version, the extension offers
 an **Update now** action after connecting and waits for the pod to come back.

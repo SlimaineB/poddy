@@ -1,0 +1,24 @@
+#!/bin/sh
+
+# Keep sshd alive under memory pressure. Raising a process's OOM score never
+# requires privileges, so every SSH session and everything it starts becomes a
+# preferred OOM victim while sshd keeps its lower score.
+if [ -w /proc/self/oom_score_adj ]; then
+  printf '%s\n' 1000 > /proc/self/oom_score_adj 2>/dev/null || true
+fi
+
+shell=
+for file in /etc/poddy/user-shell /run/poddy/user-shell; do
+  if [ -r "$file" ]; then
+    IFS= read -r shell < "$file" || true
+    [ -n "$shell" ] && break
+  fi
+done
+
+case "$shell" in
+  ""|/usr/local/bin/poddy-shell)
+    shell=/bin/bash
+    ;;
+esac
+
+exec "$shell" -l "$@"

@@ -9,8 +9,6 @@ import (
 	"sync"
 	"time"
 
-	corev1 "k8s.io/api/core/v1"
-
 	"poddy/internal/k8s"
 	"poddy/internal/local"
 )
@@ -106,12 +104,12 @@ func (s *Server) gateway(w http.ResponseWriter, r *http.Request) {
 		s.denyInteractive(w, id, cfg)
 		return
 	}
-	pod, err := s.Workspaces.Get(r.Context(), name)
+	workspace, err := s.Workspaces.GetWorkspace(r.Context(), name)
 	if err != nil {
 		http.Error(w, "workspace not found", http.StatusNotFound)
 		return
 	}
-	if pod.Status.Phase != corev1.PodRunning {
+	if workspace.Phase != "Running" {
 		http.Error(w, "workspace is not running", http.StatusConflict)
 		return
 	}
@@ -132,16 +130,20 @@ func (s *Server) gateway(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "windows ssh config: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"url": gatewayURL(local.Alias(name))})
+	writeJSON(w, http.StatusOK, map[string]string{"url": gatewayURL(local.Alias(name), workspace.WorkspacePath)})
 }
 
-func gatewayURL(alias string) string {
+func gatewayURL(alias, workspacePath string) string {
+	if strings.TrimSpace(workspacePath) == "" {
+		workspacePath = k8s.WorkspacePath
+	}
+
 	params := url.Values{}
 	params.Set("type", "ssh")
 	params.Set("host", alias)
 	params.Set("port", "22")
 	params.Set("user", "dev")
-	params.Set("projectPath", "/home/dev")
+	params.Set("projectPath", workspacePath)
 	return "jetbrains-gateway://connect#" + params.Encode()
 }
 
@@ -167,12 +169,12 @@ func (s *Server) launchLocalEditor(w http.ResponseWriter, r *http.Request, edito
 		return
 	}
 
-	pod, err := s.Workspaces.Get(r.Context(), name)
+	workspace, err := s.Workspaces.GetWorkspace(r.Context(), name)
 	if err != nil {
 		http.Error(w, "workspace not found", http.StatusNotFound)
 		return
 	}
-	if pod.Status.Phase != corev1.PodRunning {
+	if workspace.Phase != "Running" {
 		http.Error(w, "workspace is not running", http.StatusConflict)
 		return
 	}
@@ -203,9 +205,9 @@ func (s *Server) launchLocalEditor(w http.ResponseWriter, r *http.Request, edito
 		return
 	}
 	if editor == "cursor" {
-		err = s.Local.LaunchCursor(name)
+		err = s.Local.LaunchCursor(name, workspace.WorkspacePath)
 	} else {
-		err = s.Local.Launch(name)
+		err = s.Local.Launch(name, workspace.WorkspacePath)
 	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

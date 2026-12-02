@@ -12,9 +12,9 @@ import (
 )
 
 // ReconcileAgents updates existing workspace StatefulSets with the current
-// agent sidecar, probes, and image. The StatefulSet update
-// strategy is OnDelete, so running pods keep their old spec until they are
-// recreated; new and restarted pods get the reconciled template.
+// agent environment and probes. The StatefulSet update strategy is OnDelete, so
+// running pods keep their old spec until they are recreated; new and restarted
+// pods get the reconciled template.
 func (m *Manager) ReconcileAgents(ctx context.Context) error {
 	list, err := m.Client.AppsV1().StatefulSets(m.Namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {

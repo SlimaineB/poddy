@@ -36,20 +36,22 @@ runtime source of truth for workspaces and PVCs.
 
 The hub portal is one Deployment built from one container image. It serves the
 web UI, the API, a private agent listener on `:8091`, and SSH on `:2222`.
-Workspace pods run `poddy-agent` inside the main workspace container by default.
-It connects outbound to the portal and forwards only to the workspace's loopback
-SSH port. The agent and `sshd` share the workspace cgroup and may be OOM-killed;
-SSH sessions are not resumable and reconnect after the workspace recovers. Set
-`ssh.agent.sidecar=true` for a dedicated agent sidecar with its own memory
-limit. The portal falls back to Kubernetes port-forward only when
-`ssh.requireAgent=false`. Region workspaces use the region manager's outbound
-tunnel instead.
+Workspace pods run `poddy-agent` inside the main workspace container. It
+connects outbound to the portal and forwards only to the workspace's loopback
+SSH port. The agent and `sshd` share the workspace cgroup. To keep `sshd` alive
+under memory pressure, `poddy-ssh-start` routes SSH sessions through
+`poddy-shell`, which raises their OOM score to 1000. `sshd` and the in-workspace
+agent keep the lower score. When the container has `CAP_SYS_RESOURCE` (trusted
+template), the start script lowers both to -1000. SSH sessions are not resumable
+and reconnect after the workspace recovers. The portal falls back to Kubernetes
+port-forward only when `ssh.requireAgent=false`. Region workspaces use the region
+manager's outbound tunnel instead.
 
 ## Multi-region
 
 A central portal can front one or more regions. Each region runs the same image
-in region-manager mode (`-region-mode`) with no SSH listener and no agent
-sidecar. The central portal keeps auth, RBAC, users, templates, metadata, and
+in region-manager mode (`-region-mode`) with no SSH listener and no agent.
+The central portal keeps auth, RBAC, users, templates, metadata, and
 the UI; regions keep workspace StatefulSets, PVCs, and local state. The hub
 reaches region workspaces for HTTP and SSH through the region's outbound
 tunnel.
@@ -84,7 +86,7 @@ control-plane endpoint.
 |-----------|----------------|---------------|
 | Portal | HTTP API, auth, RBAC, workspace lifecycle, embedded UI, terminal WebSocket | Deployment in the control namespace |
 | SSH listener | Accepts user SSH connections, verifies keys or short-lived certificates, and multiplexes streams to workspace agents or region tunnels | In-process in the portal Deployment, port `2222` |
-| Workspace agent | Outbound WebSocket client that forwards portal streams to `127.0.0.1:22` | In the workspace container by default; dedicated sidecar when `ssh.agent.sidecar=true` |
+| Workspace agent | Outbound WebSocket client that forwards portal streams to `127.0.0.1:22` | In the workspace container |
 | Workspace StatefulSets | One StatefulSet per workspace, scaled 0/1; pod `poddy-<name>-0` runs `sshd`, a non-root `dev` user, tools, and the user's home volume | Workspace namespace |
 | Templates | YAML contract for pod spec, parameters, image, links, and external auth | ConfigMaps or a local directory |
 | RBAC store | Admins, teams, template access, and quotas | PostgreSQL; ConfigMap mirror |

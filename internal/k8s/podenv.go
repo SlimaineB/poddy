@@ -7,24 +7,20 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
-	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 
 	"poddy/internal/templates"
 )
 
 func (m *Manager) applyAgentEnv(ctx context.Context, pod *corev1.Pod, workspace, owner string) error {
+	removeLegacyAgentSidecar(pod)
 	container := containerByName(pod, ContainerName)
 	if container == nil {
 		return nil
 	}
-	useWSS := m.AgentURL != "" && m.AgentToken != nil
-	if !useWSS {
-		removeEnv(container, envAgentSidecar)
+	if m.AgentURL == "" || m.AgentToken == nil {
 		removeAgentEnv(pod)
 		removeAgentTokenSecretMount(pod)
-		removeContainer(pod, AgentContainerName)
 		return m.deleteAgentTokenSecret(ctx, workspace)
 	}
 
@@ -34,60 +30,28 @@ func (m *Manager) applyAgentEnv(ctx context.Context, pod *corev1.Pod, workspace,
 	removeEnv(container, envAgentRefreshFile)
 	removeAgentTokenSecretMountFromContainer(container)
 
-	if m.AgentImage == "" {
-		removeEnv(container, envAgentSidecar)
-		removeContainer(pod, AgentContainerName)
-		setEnv(container, envWorkspaceName, workspace)
-		if useWSS {
-			token, err := m.AgentToken(workspace, owner)
-			if err != nil {
-				return err
-			}
-			secretName := AgentTokenSecretName(workspace)
-			if err := m.ensureAgentTokenSecret(ctx, workspace, token); err != nil {
-				return err
-			}
-			setEnv(container, envAgentURL, m.AgentURL)
-			setEnvFromSecret(container, envAgentToken, secretName, agentTokenSecretKey)
-			setEnv(container, envAgentTokenFile, agentTokenFile)
-			setEnv(container, envAgentRefreshFile, agentTokenRefreshFile)
-			mountAgentTokenSecret(pod, container, workspace)
-		} else {
-			removeAgentTokenSecretMount(pod)
-			if err := m.deleteAgentTokenSecret(ctx, workspace); err != nil {
-				return err
-			}
-		}
-		mountAgentTokenState(pod, container)
-		return nil
+	setEnv(container, envWorkspaceName, workspace)
+	token, err := m.AgentToken(workspace, owner)
+	if err != nil {
+		return err
 	}
-
-	setEnv(container, envAgentSidecar, "true")
-	secretName := ""
-	if useWSS {
-		token, err := m.AgentToken(workspace, owner)
-		if err != nil {
-			return err
-		}
-		secretName = AgentTokenSecretName(workspace)
-		if err := m.ensureAgentTokenSecret(ctx, workspace, token); err != nil {
-			return err
-		}
-	} else {
-		removeAgentTokenSecretMount(pod)
-		if err := m.deleteAgentTokenSecret(ctx, workspace); err != nil {
-			return err
-		}
+	secretName := AgentTokenSecretName(workspace)
+	if err := m.ensureAgentTokenSecret(ctx, workspace, token); err != nil {
+		return err
 	}
-	upsertAgentSidecar(pod, m.agentSidecarImage(), m.AgentURL, workspace, secretName)
+	setEnv(container, envAgentURL, m.AgentURL)
+	setEnvFromSecret(container, envAgentToken, secretName, agentTokenSecretKey)
+	setEnv(container, envAgentTokenFile, agentTokenFile)
+	setEnv(container, envAgentRefreshFile, agentTokenRefreshFile)
+	mountAgentTokenSecret(pod, container, workspace)
+	mountAgentTokenState(pod, container)
 	return nil
 }
 
-func (m *Manager) agentSidecarImage() string {
-	return templates.RewriteImageRegistryWithMap(m.AgentImage, m.ImageRegistry, m.ImageRegistryMap)
-}
-
 const (
+	legacyAgentContainerName = "poddy-agent"
+	legacyAgentSidecarEnv    = "PODDY_AGENT_SIDECAR"
+
 	agentStateVolumeName = "poddy-agent-state"
 	agentStateMountPath  = "/var/lib/poddy"
 	agentTokenFile       = agentStateMountPath + "/agent-token"
@@ -95,19 +59,18 @@ const (
 	workspaceVolumeName = "workspace"
 )
 
-func upsertAgentSidecar(pod *corev1.Pod, image, agentURL, workspace, secretName string) {
-	container := agentSidecar(image, agentURL, workspace, secretName)
-	mountAgentTokenState(pod, &container)
-	if secretName != "" {
-		mountAgentTokenSecret(pod, &container, workspace)
-	}
-	for i := range pod.Spec.Containers {
-		if pod.Spec.Containers[i].Name == AgentContainerName {
-			pod.Spec.Containers[i] = container
-			return
+// removeLegacyAgentSidecar migrates StatefulSets created before the sidecar
+// option was removed. The in-workspace agent is the only supported layout.
+func removeLegacyAgentSidecar(pod *corev1.Pod) {
+	kept := pod.Spec.Containers[:0]
+	for _, container := range pod.Spec.Containers {
+		if container.Name == legacyAgentContainerName {
+			continue
 		}
+		removeEnv(&container, legacyAgentSidecarEnv)
+		kept = append(kept, container)
 	}
-	pod.Spec.Containers = append(pod.Spec.Containers, container)
+	pod.Spec.Containers = kept
 }
 
 // mountAgentTokenState gives the agent a writable emptyDir so a token renewed
@@ -208,86 +171,6 @@ func removeAgentTokenSecretMountFromContainer(container *corev1.Container) {
 	container.VolumeMounts = kept
 }
 
-func agentSidecar(image, agentURL, workspace, secretName string) corev1.Container {
-	env := []corev1.EnvVar{
-		{Name: envWorkspaceName, Value: workspace},
-	}
-	if agentURL != "" {
-		env = append(env,
-			corev1.EnvVar{Name: envAgentURL, Value: agentURL},
-			corev1.EnvVar{Name: envAgentTokenFile, Value: agentTokenFile},
-			corev1.EnvVar{Name: envAgentRefreshFile, Value: agentTokenRefreshFile},
-		)
-		if secretName != "" {
-			env = append(env, secretEnv(envAgentToken, secretName, agentTokenSecretKey))
-		}
-	}
-	return corev1.Container{
-		Name:            AgentContainerName,
-		Image:           image,
-		ImagePullPolicy: corev1.PullIfNotPresent,
-		Command:         []string{"/usr/local/bin/poddy-agent"},
-		Env:             env,
-		Ports: []corev1.ContainerPort{{
-			Name:          "health",
-			ContainerPort: 8081,
-			Protocol:      corev1.ProtocolTCP,
-		}},
-		StartupProbe: &corev1.Probe{
-			ProbeHandler: corev1.ProbeHandler{
-				HTTPGet: &corev1.HTTPGetAction{
-					Path: "/readyz",
-					Port: intstr.FromString("health"),
-				},
-			},
-			PeriodSeconds:    10,
-			TimeoutSeconds:   2,
-			FailureThreshold: 36,
-		},
-		ReadinessProbe: &corev1.Probe{
-			ProbeHandler: corev1.ProbeHandler{
-				HTTPGet: &corev1.HTTPGetAction{
-					Path: "/readyz",
-					Port: intstr.FromString("health"),
-				},
-			},
-			PeriodSeconds:    5,
-			TimeoutSeconds:   2,
-			FailureThreshold: 3,
-		},
-		LivenessProbe: &corev1.Probe{
-			ProbeHandler: corev1.ProbeHandler{
-				HTTPGet: &corev1.HTTPGetAction{
-					Path: "/healthz",
-					Port: intstr.FromString("health"),
-				},
-			},
-			InitialDelaySeconds: 10,
-			PeriodSeconds:       20,
-			TimeoutSeconds:      2,
-			FailureThreshold:    3,
-		},
-		SecurityContext: &corev1.SecurityContext{
-			RunAsNonRoot:             ptr.To(true),
-			RunAsUser:                ptr.To[int64](1000),
-			RunAsGroup:               ptr.To[int64](1000),
-			AllowPrivilegeEscalation: ptr.To(false),
-			ReadOnlyRootFilesystem:   ptr.To(true),
-			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
-		},
-		Resources: corev1.ResourceRequirements{
-			Requests: corev1.ResourceList{
-				corev1.ResourceCPU:    resource.MustParse("20m"),
-				corev1.ResourceMemory: resource.MustParse("64Mi"),
-			},
-			Limits: corev1.ResourceList{
-				corev1.ResourceCPU:    resource.MustParse("500m"),
-				corev1.ResourceMemory: resource.MustParse("256Mi"),
-			},
-		},
-	}
-}
-
 func removeAgentEnv(pod *corev1.Pod) {
 	for i := range pod.Spec.Containers {
 		removeEnv(&pod.Spec.Containers[i], envAgentURL)
@@ -295,16 +178,6 @@ func removeAgentEnv(pod *corev1.Pod) {
 		removeEnv(&pod.Spec.Containers[i], envAgentTokenFile)
 		removeEnv(&pod.Spec.Containers[i], envAgentRefreshFile)
 	}
-}
-
-func removeContainer(pod *corev1.Pod, name string) {
-	kept := pod.Spec.Containers[:0]
-	for _, container := range pod.Spec.Containers {
-		if container.Name != name {
-			kept = append(kept, container)
-		}
-	}
-	pod.Spec.Containers = kept
 }
 
 func (m *Manager) applyExternalAuth(ctx context.Context, pod *corev1.Pod, owner, workspace, portalURL string, requirements []templates.ExternalAuth) error {
@@ -406,7 +279,6 @@ func stripExternalAuthEnv(spec *corev1.PodSpec, names []string) {
 		envAgentToken:       true,
 		envAgentTokenFile:   true,
 		envAgentRefreshFile: true,
-		envAgentSidecar:     true,
 	}
 	for _, name := range names {
 		remove[name] = true

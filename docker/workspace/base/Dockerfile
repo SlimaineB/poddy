@@ -41,9 +41,15 @@ RUN ssh-keygen -q -t ed25519 -N '' -f /tmp/poddy-sshd-test-key \
 COPY --from=build --chmod=0755 /out/poddy-agent /usr/local/bin/poddy-agent
 COPY --from=build --chmod=0755 /out/poddy /usr/local/bin/poddy
 COPY --chmod=0755 scripts/poddy-ssh-start /usr/local/bin/poddy-ssh-start
+COPY --chmod=0755 scripts/poddy-shell /usr/local/bin/poddy-shell
 COPY --chmod=0755 scripts/poddy-git-askpass /usr/local/bin/poddy-git-askpass
 COPY --chmod=0755 scripts/poddy-external-auth /usr/local/bin/poddy-external-auth
 COPY --chmod=0755 scripts/poddy-dotfiles /usr/local/bin/poddy-dotfiles
+
+RUN mkdir -p /etc/poddy \
+ && printf '%s\n' /bin/bash > /etc/poddy/user-shell \
+ && printf '%s\n' /usr/local/bin/poddy-shell >> /etc/shells \
+ && usermod -s /usr/local/bin/poddy-shell dev
 
 WORKDIR /home/dev
 EXPOSE 22

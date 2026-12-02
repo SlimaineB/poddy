@@ -350,15 +350,8 @@ ssh:
     key: ""
   agent:
     enabled: true
-    # Run poddy-agent inside the workspace container by default. Custom
-    # workspace images must include /usr/local/bin/poddy-agent; the bundled
-    # images already do. Set true for a dedicated sidecar with its own memory
-    # limit, which uses the portal image and keeps custom images agent-free.
-    sidecar: false
-    # Image for the agent sidecar. Only used when sidecar=true. Empty uses the
-    # portal image, which includes /poddy-agent. If the image is private, add
-    # its pull Secret to workspace.imagePullSecrets.
-    image: ""
+    # Run poddy-agent inside the workspace container. Custom workspace images
+    # must include /usr/local/bin/poddy-agent; the bundled images already do.
     # URL injected into workspace pods. Empty derives the in-cluster Service URL
     # http://<release>-agent.<namespace>.svc:<port>.
     url: ""

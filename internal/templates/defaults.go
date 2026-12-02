@@ -80,7 +80,7 @@ func ApplyDefaults(raw []byte, data Data) (*corev1.Pod, error) {
 	if data.Storage != "" {
 		expectedPVC = data.PVCName
 	}
-	if err := validateWorkspacePod(&merged, expectedPVC); err != nil {
+	if err := validateWorkspacePod(&merged, expectedPVC, data.AllowPrivileged); err != nil {
 		return nil, fmt.Errorf("unsafe pod template: %w", err)
 	}
 	return &merged, nil

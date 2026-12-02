@@ -48,12 +48,6 @@ func TestApplyDefaultsRejectsUnsafePods(t *testing.T) {
       hostPath:
         path: /
 `,
-		"secretVolume": `
-  volumes:
-    - name: secret
-      secret:
-        secretName: other-workspace
-`,
 		"projectedVolume": `
   volumes:
     - name: projected
@@ -132,6 +126,51 @@ func TestApplyDefaultsRejectsUnsafePods(t *testing.T) {
 				t.Fatalf("unexpected error: %v", err)
 			}
 		})
+	}
+}
+
+func TestApplyDefaultsAllowsPrivilegedWhenOptedIn(t *testing.T) {
+	raw := []byte(`
+apiVersion: v1
+kind: Pod
+spec:
+  containers:
+    - name: workspace
+      securityContext:
+        privileged: true
+        capabilities:
+          add:
+            - SYS_ADMIN
+`)
+	data := testData()
+	data.AllowPrivileged = true
+	if _, err := ApplyDefaults(raw, data); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestApplyDefaultsAllowsSecretAndCustomPVC(t *testing.T) {
+	raw := []byte(`
+apiVersion: v1
+kind: Pod
+spec:
+  containers:
+    - name: workspace
+      volumeMounts:
+        - name: secret
+          mountPath: /secrets/token
+        - name: dataset
+          mountPath: /datasets
+  volumes:
+    - name: secret
+      secret:
+        secretName: workspace-secret
+    - name: dataset
+      persistentVolumeClaim:
+        claimName: shared-datasets
+`)
+	if _, err := ApplyDefaults(raw, testData()); err != nil {
+		t.Fatal(err)
 	}
 }
 

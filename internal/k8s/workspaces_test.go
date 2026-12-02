@@ -219,119 +219,7 @@ func TestCreateWorkspace(t *testing.T) {
 	}
 }
 
-func TestCreateUsesAgentSidecar(t *testing.T) {
-	m := newTestManager()
-	m.AgentURL = "http://poddy-agent.poddy.svc:8091"
-	m.AgentImage = "ghcr.io/slimaineb/poddy:test"
-	m.AgentToken = func(workspace, owner string) (string, error) {
-		if workspace != "app" {
-			t.Fatalf("workspace = %q", workspace)
-		}
-		return "agent-token", nil
-	}
-	ctx := context.Background()
-
-	if _, err := m.Create(ctx, CreateRequest{Name: "app"}); err != nil {
-		t.Fatal(err)
-	}
-	pod, err := m.Get(ctx, "app")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	workspace := containerByName(pod, ContainerName)
-	if workspace == nil {
-		t.Fatal("workspace container missing")
-	}
-	if got := envValue(pod, ContainerName, envAgentToken); got != "" {
-		t.Fatalf("workspace agent token = %q, want empty", got)
-	}
-	if got := envValue(pod, ContainerName, envAgentSidecar); got != "true" {
-		t.Fatalf("workspace agent sidecar marker = %q, want true", got)
-	}
-	if hasCapability(workspace, "SYS_RESOURCE") {
-		t.Fatalf("workspace capabilities = %+v, want no added capabilities", workspace.SecurityContext.Capabilities)
-	}
-
-	agent := containerByName(pod, AgentContainerName)
-	if agent == nil {
-		t.Fatal("agent sidecar missing")
-	}
-	if agent.Image != m.AgentImage {
-		t.Fatalf("agent image = %q, want %q", agent.Image, m.AgentImage)
-	}
-	if len(agent.Command) != 1 || agent.Command[0] != "/usr/local/bin/poddy-agent" {
-		t.Fatalf("agent command = %v", agent.Command)
-	}
-	if got := envValue(pod, AgentContainerName, envAgentToken); got != "" {
-		t.Fatalf("agent token leaked into pod spec: %q", got)
-	}
-	secretName, key := envSecretRef(pod, AgentContainerName, envAgentToken)
-	if secretName != AgentTokenSecretName("app") || key != agentTokenSecretKey {
-		t.Fatalf("agent token ref = %q/%q", secretName, key)
-	}
-	secret, err := m.Client.CoreV1().Secrets("poddy").Get(ctx, secretName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(secret.Data[agentTokenSecretKey]) != "agent-token" {
-		t.Fatalf("agent secret token = %q", secret.Data[agentTokenSecretKey])
-	}
-	if got := envValue(pod, AgentContainerName, envWorkspaceName); got != "app" {
-		t.Fatalf("agent workspace = %q", got)
-	}
-	if got := envValue(pod, AgentContainerName, envAgentRefreshFile); got != agentTokenRefreshFile {
-		t.Fatalf("agent refresh file = %q, want %q", got, agentTokenRefreshFile)
-	}
-	assertAgentTokenVolume(t, pod, "app")
-	if agent.SecurityContext == nil || agent.SecurityContext.RunAsNonRoot == nil || !*agent.SecurityContext.RunAsNonRoot {
-		t.Fatalf("agent security context = %+v", agent.SecurityContext)
-	}
-	if got := agent.Resources.Limits.Memory().String(); got != "256Mi" {
-		t.Fatalf("agent memory limit = %q", got)
-	}
-
-	if _, err := m.Stop(ctx, "app"); err != nil {
-		t.Fatal(err)
-	}
-	state, err := m.State(ctx, "app")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !hasContainerSpec(state.Spec, AgentContainerName) {
-		t.Fatal("agent sidecar missing from stopped state")
-	}
-	for _, container := range state.Spec.Containers {
-		for _, env := range container.Env {
-			if env.Name == envAgentToken && (env.Value != "" || env.ValueFrom == nil) {
-				t.Fatalf("agent token leaked into stopped state: %+v", container)
-			}
-		}
-	}
-
-	if _, err := m.Start(ctx, "app"); err != nil {
-		t.Fatal(err)
-	}
-	restarted, err := m.Get(ctx, "app")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := envValue(restarted, AgentContainerName, envAgentToken); got != "" {
-		t.Fatalf("restarted agent token leaked into pod spec: %q", got)
-	}
-	secretName, key = envSecretRef(restarted, AgentContainerName, envAgentToken)
-	if secretName != AgentTokenSecretName("app") || key != agentTokenSecretKey {
-		t.Fatalf("restarted agent token ref = %q/%q", secretName, key)
-	}
-	if err := m.Delete(ctx, "app"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := m.Client.CoreV1().Secrets("poddy").Get(ctx, secretName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
-		t.Fatalf("agent token secret still exists: %v", err)
-	}
-}
-
-func TestCreateFallsBackToInWorkspaceAgent(t *testing.T) {
+func TestCreateUsesInWorkspaceAgent(t *testing.T) {
 	m := newTestManager()
 	m.AgentURL = "http://poddy-agent.poddy.svc:8091"
 	m.AgentToken = func(workspace, owner string) (string, error) {
@@ -353,41 +241,25 @@ func TestCreateFallsBackToInWorkspaceAgent(t *testing.T) {
 	if secretName != AgentTokenSecretName("app") || key != agentTokenSecretKey {
 		t.Fatalf("workspace agent token ref = %q/%q", secretName, key)
 	}
-	if hasContainer(pod, AgentContainerName) {
-		t.Fatal("unexpected agent sidecar")
-	}
-	if got := envValue(pod, ContainerName, envAgentSidecar); got != "" {
-		t.Fatalf("workspace agent sidecar marker = %q, want empty", got)
-	}
 	if got := envValue(pod, ContainerName, envAgentRefreshFile); got != agentTokenRefreshFile {
 		t.Fatalf("agent refresh file = %q, want %q", got, agentTokenRefreshFile)
 	}
 	assertAgentTokenVolume(t, pod, "app")
 }
 
-func TestAgentSidecarUsesImageRegistryMirror(t *testing.T) {
-	m := newTestManager()
-	m.ImageRegistry = "mirror.example.com"
-	m.AgentURL = "http://poddy-agent.poddy.svc:8091"
-	m.AgentImage = "ghcr.io/slimaineb/poddy:test"
-	m.AgentToken = func(workspace, owner string) (string, error) {
-		return "agent-token", nil
-	}
-	ctx := context.Background()
+func TestRemoveLegacyAgentSidecar(t *testing.T) {
+	pod := &corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{
+		{Name: ContainerName, Env: []corev1.EnvVar{{Name: legacyAgentSidecarEnv, Value: "true"}}},
+		{Name: legacyAgentContainerName, Image: "example/portal:latest"},
+	}}}
 
-	if _, err := m.Create(ctx, CreateRequest{Name: "app"}); err != nil {
-		t.Fatal(err)
+	removeLegacyAgentSidecar(pod)
+
+	if len(pod.Spec.Containers) != 1 || pod.Spec.Containers[0].Name != ContainerName {
+		t.Fatalf("containers = %+v", pod.Spec.Containers)
 	}
-	pod, err := m.Get(ctx, "app")
-	if err != nil {
-		t.Fatal(err)
-	}
-	agent := containerByName(pod, AgentContainerName)
-	if agent == nil {
-		t.Fatal("agent sidecar missing")
-	}
-	if want := "mirror.example.com/slimaineb/poddy:test"; agent.Image != want {
-		t.Fatalf("agent image = %q, want %q", agent.Image, want)
+	if got := envValue(pod, ContainerName, legacyAgentSidecarEnv); got != "" {
+		t.Fatalf("legacy sidecar marker = %q, want empty", got)
 	}
 }
 
@@ -1074,7 +946,6 @@ func TestPreviewUsage(t *testing.T) {
 func TestPreviewUsageExcludesPlatformSidecars(t *testing.T) {
 	m := newTestManager()
 	m.AgentURL = "http://poddy-agent.poddy.svc:8091"
-	m.AgentImage = "ghcr.io/slimaineb/poddy:test"
 	m.AgentToken = func(workspace, owner string) (string, error) {
 		return "agent-token", nil
 	}

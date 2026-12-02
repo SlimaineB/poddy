@@ -247,7 +247,7 @@ func TestDesktopEditorScheme(t *testing.T) {
 }
 
 func TestGatewayURL(t *testing.T) {
-	u, err := url.Parse(gatewayURL("poddy-ssh-eu-app"))
+	u, err := url.Parse(gatewayURL("poddy-ssh-eu-app", "/home/alice"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +258,7 @@ func TestGatewayURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if params.Get("host") != "poddy-ssh-eu-app" || params.Get("projectPath") != "/home/dev" || params.Get("type") != "ssh" {
+	if params.Get("host") != "poddy-ssh-eu-app" || params.Get("projectPath") != "/home/alice" || params.Get("type") != "ssh" {
 		t.Fatalf("params = %v", params)
 	}
 	if params.Get("deploy") != "" {

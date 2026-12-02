@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 )
 
 type copySpec struct {
@@ -23,9 +25,10 @@ type copySpec struct {
 }
 
 type copySSHTarget struct {
-	KeyPath string
-	Host    string
-	Port    string
+	KeyPath       string
+	Host          string
+	Port          string
+	WorkspacePath string
 }
 
 func runCLICP(args []string, stdout, stderr io.Writer) int {
@@ -53,11 +56,6 @@ func runCLICP(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "poddy: target: %v\n", err)
 		return 2
 	}
-	if copyTargetInsideSource(source, target) {
-		fmt.Fprintln(stderr, "poddy: refusing to copy a directory into itself")
-		return 2
-	}
-
 	settings, err := loadCLISettings()
 	if err != nil {
 		fmt.Fprintf(stderr, "poddy: %v\n", err)
@@ -86,6 +84,12 @@ func runCLICP(args []string, stdout, stderr io.Writer) int {
 
 	sourceTarget := targets[source.Workspace]
 	targetTarget := targets[target.Workspace]
+	source.Path = resolveCopyPath(source.Path, sourceTarget.WorkspacePath)
+	target.Path = resolveCopyPath(target.Path, targetTarget.WorkspacePath)
+	if copyTargetInsideSource(source, target) {
+		fmt.Fprintln(stderr, "poddy: refusing to copy a directory into itself")
+		return 2
+	}
 	sourceBase := path.Base(source.Path)
 
 	sourceArgs := copySSHArgs(sourceTarget, source.Workspace, false, "")
@@ -142,16 +146,23 @@ func copyTargetInsideSource(source, target copySpec) bool {
 // copyComparisonPath resolves the paths used by the remote shell so a tilde or
 // relative path is compared against the workspace home consistently.
 func copyComparisonPath(value string) string {
+	return resolveCopyPath(value, cliWorkspaceHome)
+}
+
+func resolveCopyPath(value, home string) string {
+	if strings.TrimSpace(home) == "" {
+		home = cliWorkspaceHome
+	}
 	cleaned := path.Clean(value)
 	switch {
 	case cleaned == "~":
-		return cliWorkspaceHome
+		return home
 	case strings.HasPrefix(cleaned, "~/"):
-		return path.Join(cliWorkspaceHome, cleaned[2:])
+		return path.Join(home, cleaned[2:])
 	case path.IsAbs(cleaned):
 		return cleaned
 	default:
-		return path.Join(cliWorkspaceHome, cleaned)
+		return path.Join(home, cleaned)
 	}
 }
 
@@ -161,6 +172,7 @@ func resolveCopyTargets(settings cliSettings, keyFlag string, workspaces []strin
 	if err != nil {
 		return nil, func() {}, err
 	}
+	homes := cliWorkspaceHomes(settings)
 	targets := make(map[string]copySSHTarget, len(workspaces))
 	for _, workspace := range workspaces {
 		keyPath := keys[workspace]
@@ -173,9 +185,25 @@ func resolveCopyTargets(settings cliSettings, keyFlag string, workspaces []strin
 			cleanup()
 			return nil, func() {}, err
 		}
-		targets[workspace] = copySSHTarget{KeyPath: keyPath, Host: host, Port: port}
+		targets[workspace] = copySSHTarget{KeyPath: keyPath, Host: host, Port: port, WorkspacePath: homes[workspace]}
 	}
 	return targets, cleanup, nil
+}
+
+func cliWorkspaceHomes(settings cliSettings) map[string]string {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	workspaces, err := cliRequest[[]cliWorkspace](ctx, settings, http.MethodGet, "/api/workspaces", nil)
+	if err != nil {
+		return nil
+	}
+	homes := make(map[string]string, len(workspaces))
+	for _, workspace := range workspaces {
+		if strings.TrimSpace(workspace.WorkspacePath) != "" {
+			homes[workspace.Name] = workspace.WorkspacePath
+		}
+	}
+	return homes
 }
 
 func copySSHArgs(target copySSHTarget, workspace string, noCommand bool, forward string) []string {

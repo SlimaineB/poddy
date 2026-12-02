@@ -143,17 +143,20 @@ func (l *Local) RemoveSSHConfig(name string) error {
 	return nil
 }
 
-func (l *Local) Launch(name string) error {
-	return l.launch(l.Editor, l.WindowsEditor, "VS Code", name)
+func (l *Local) Launch(name, workspacePath string) error {
+	return l.launch(l.Editor, l.WindowsEditor, "VS Code", name, workspacePath)
 }
 
 // LaunchCursor opens the workspace in a local Cursor window.
-func (l *Local) LaunchCursor(name string) error {
-	return l.launch(l.CursorEditor, l.WindowsCursorEditor, "Cursor", name)
+func (l *Local) LaunchCursor(name, workspacePath string) error {
+	return l.launch(l.CursorEditor, l.WindowsCursorEditor, "Cursor", name, workspacePath)
 }
 
-func (l *Local) launch(editor, windowsEditor, label, name string) error {
-	args := []string{"--new-window", "--remote", "ssh-remote+" + Alias(name), HomePath}
+func (l *Local) launch(editor, windowsEditor, label, name, workspacePath string) error {
+	if strings.TrimSpace(workspacePath) == "" {
+		workspacePath = HomePath
+	}
+	args := []string{"--new-window", "--remote", "ssh-remote+" + Alias(name), workspacePath}
 
 	if windowsEditor != "" {
 		cmd := exec.Command("cmd.exe", append([]string{"/c", windowsEditor}, args...)...) // #nosec G204 -- Editor is configured by the local user.

@@ -89,7 +89,10 @@ async function handleUri(context, uri) {
   }
   await pinRemotePlatform(alias);
 
-  const remote = vscode.Uri.parse(`vscode-remote://ssh-remote+${alias}/home/dev`);
+  const workspacePath = typeof payload.workspacePath === "string" && payload.workspacePath.startsWith("/")
+    ? payload.workspacePath
+    : "/home/dev";
+  const remote = vscode.Uri.parse(`vscode-remote://ssh-remote+${alias}${workspacePath}`);
   await vscode.commands.executeCommand("vscode.openFolder", remote, {
     forceNewWindow: true,
   });

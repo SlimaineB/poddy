@@ -189,9 +189,6 @@ kubectl -n poddy-workspaces describe pod poddy-<workspace>-0 | grep -A10 Events
   `workspace.imageRegistryMap`.
 - A custom template overrides only part of the image reference.
 
-With `ssh.agent.sidecar=true`, the sidecar uses the portal image by default. If
-that image is private, add its pull Secret to `workspace.imagePullSecrets` too.
-
 ### Workspace is `CrashLoopBackOff`
 
 ```bash
@@ -249,8 +246,7 @@ including stop/start. Recreate the workspace with a persistent storage size.
 - The Ingress does not support TCP/WebSocket for the tunnel path.
 - The workspace agent is not connected and `ssh.requireAgent=true`.
 
-Check the agent logs. It runs in the `workspace` container by default; use
-`-c poddy-agent` only when `ssh.agent.sidecar=true`:
+Check the agent logs. It runs in the `workspace` container:
 
 ```bash
 kubectl -n poddy-workspaces logs poddy-<workspace>-0 -c workspace --tail=100
@@ -488,8 +484,10 @@ the UI.
 
 - Increase ingress/proxy read timeouts.
 - Raise the portal replica count and resources.
-- Check node memory pressure and OOM kills of `sshd` or the agent.
-- Set `ssh.agent.sidecar=true` so the agent has its own memory limit.
+- Check node memory pressure and OOM kills. `poddy-shell` raises SSH session
+  OOM scores to 1000 so `sshd` and the agent are less likely to be killed, but a
+  session whose own shell or IDE server is killed still disconnects.
+- Use workspace CPU/memory requests and limits, and avoid unbounded builds.
 
 ## Multi-region
 

@@ -442,10 +442,6 @@ spec:
             - name: PODDY_SSH_ALLOW_UNMAPPED_KEYS
               value: {{ .Values.ssh.allowUnmappedKeys | quote }}
             {{- end }}
-            {{- if and .Values.ssh.enabled .Values.ssh.agent.enabled .Values.ssh.agent.sidecar }}
-            - name: PODDY_AGENT_IMAGE
-              value: {{ include "poddy.agentImage" . | quote }}
-            {{- end }}
             {{- if .Values.ssh.enabled }}
             - name: PODDY_AGENT_KEY
               valueFrom:

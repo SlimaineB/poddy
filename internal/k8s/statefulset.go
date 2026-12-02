@@ -27,6 +27,7 @@ const (
 	annotationParameters        = "poddy.io/parameters"
 	annotationStorage           = "poddy.io/storage"
 	annotationStorageClass      = "poddy.io/storage-class"
+	annotationWorkspacePath     = "poddy.io/workspace-path"
 	annotationPortalURL         = "poddy.io/portal-url"
 )
 
@@ -186,6 +187,7 @@ func stateFromStatefulSet(sts *appsv1.StatefulSet) WorkspaceState {
 		Persistent:         hasPVC(pod),
 		Storage:            pod.Annotations[annotationStorage],
 		StorageClass:       pod.Annotations[annotationStorageClass],
+		WorkspacePath:      workspacePathFromPod(pod),
 		Parameters:         parametersFromAnnotations(pod.Annotations),
 		Apps:               appsFromAnnotations(pod.Annotations),
 		Schedule:           scheduleFromPod(pod),

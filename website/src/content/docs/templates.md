@@ -35,13 +35,17 @@ the same protection as other cluster configuration.
   who can use a template, not its content.
 - A per-team GitOps repository that renders templates needs deploy credentials:
   protect it like any other path to cluster-admin.
-- Poddy rejects privileged containers, host networking/PID/IPC, hostPath,
-  secret and projected volumes, service account tokens, host ports, sysctls,
-  unconfined seccomp profiles, and capabilities. Workspace containers may not
-  add capabilities.
-- PVC volumes must use the workspace's own claim (`poddy-<name>`). Ephemeral
-  workspaces cannot declare PVC volumes. Other volumes are limited to
-  `emptyDir` and `configMap`.
+- Poddy rejects host networking/PID/IPC, hostPath and projected volumes,
+  service account tokens, host ports, sysctls, and unconfined seccomp profiles.
+  Secret volumes are allowed, but reading Secrets through `env`/`envFrom` is
+  still rejected.
+- Privileged workspace containers and added capabilities are rejected unless
+  the template explicitly sets `allowPrivileged: true`. This is a trusted
+  operator escape hatch; it does not allow host namespaces or hostPath volumes.
+- PVC volumes may use the workspace's own claim (`poddy-<name>`) or a custom
+  claim whose name does not start with `poddy-`. This prevents a workspace from
+  mounting another workspace's claim, including for ephemeral workspaces.
+- Other volumes are limited to `emptyDir`, `configMap`, `secret`, and PVCs.
 - These checks are defense in depth, not a replacement for Kubernetes RBAC,
   NetworkPolicy, or admission policies.
 
@@ -53,6 +57,8 @@ displayName: Node.js          # optional; defaults to name
 description: Node workspace   # optional
 image: ghcr.io/org/poddy-workspace-node:latest  # required
 version: "1.2.0"              # optional; ConfigMap label overrides it
+workspacePath: /home/dev      # optional; rendered with resolved parameters
+allowPrivileged: false        # optional; trusted templates only
 parameters:                   # optional list
   - name: cpu
     displayName: CPU
@@ -135,6 +141,20 @@ externalAuth:                 # optional; connect external OAuth2 accounts
 
 All parameter values are strings. The portal passes them to the pod template as `.Parameters.<name>`. If a parameter has `required: true` and the user doesn't provide a value, creation fails.
 
+`workspacePath` is optional and defaults to `/home/dev`. It is rendered as a Go template with the resolved parameters, so a template can derive the home directory from LDAP or another parameter:
+
+```yaml
+workspacePath: "/home/{{ .Parameters.LDAP_USER }}"
+parameters:
+  - name: LDAP_USER
+    description: LDAP username
+    required: true
+```
+
+The result must be a clean absolute path without spaces or `..` components. It is exposed to `pod.yaml` as `.WorkspacePath` and is used by the defaults, sidecars, SSH/IDE links, and the desktop extension.
+
+`allowPrivileged` defaults to `false`. Setting it to `true` allows `privileged: true`, added capabilities, `procMount`, and unconfined container seccomp profiles in that template. Only trusted operators should write such templates. A trusted template can add `SYS_RESOURCE` so `poddy-ssh-start` lowers `sshd` and the agent to OOM score -1000; without it, SSH sessions are raised to 1000 instead.
+
 `type` accepts `string` (default), `number`, or `boolean` (alias `bool`). The portal validates `number` and `boolean` values. When `options` is set, the creation form renders a dropdown; each option needs a `label` and a `value`, values must be unique, and `default` must match one of them.
 
 `links` are validated with the template and versioned with it. See [links.md](links.md) for placeholders, icons, and security rules.
@@ -177,15 +197,15 @@ The portal calls `template.Render(Data)` where `Data` contains:
 | `.Storage` | string | Same as `.Parameters["storage"]` |
 | `.AuthorizedKeys` | string | Newline-separated SSH public keys for the workspace owner plus admin keys (never the full global key set) |
 | `.SSHCommand` | string | `/usr/local/bin/poddy-ssh-start` |
-| `.WorkspacePath` | string | `/home/dev` |
+| `.WorkspacePath` | string | Resolved `workspacePath` (default `/home/dev`) |
 | `.Param` | method | `Data.Param("cpu")` — same as `.Parameters.cpu` |
 | `quote` | func | `strconv.Quote` — use for env values, paths |
 
 **Defaults injected when missing:**
-- The `workspace` container with the template image, `IfNotPresent`, SSH command, `SSH_AUTHORIZED_KEY`, working directory `/home/dev`, port 22, CPU/memory requests from the `cpu`/`memory` parameters, and the workspace mount.
+- The `workspace` container with the template image, `IfNotPresent`, SSH command, `SSH_AUTHORIZED_KEY`, working directory `.WorkspacePath`, port 22, CPU/memory requests from the `cpu`/`memory` parameters, and the workspace mount.
 - `automountServiceAccountToken: false` and pod `securityContext.fsGroup: 1000`.
 - The `workspace` volume: PVC when `storage` is non-empty, `emptyDir` otherwise.
-- The `code-server` sidecar when `browserVSCode` is `"true"`; it opens `/home/dev`.
+- The `code-server` sidecar when `browserVSCode` is `"true"`; it opens `.WorkspacePath`.
 - The portal sets `metadata.name`, `metadata.namespace`, labels (`app.kubernetes.io/name=poddy`, `poddy.io/workspace=<name>`, `poddy.io/template=<template>`), and `restartPolicy: Always` when empty.
 - External auth env vars are added after rendering and recorded in the `poddy.io/external-auth-env` annotation so tokens are stripped from stopped StatefulSet templates.
 
@@ -195,7 +215,7 @@ The portal calls `template.Render(Data)` where `Data` contains:
 - Lists merge with the usual Kubernetes keys: containers by `name`, env by `name`, ports by `containerPort`, and volume mounts by `mountPath`.
 - A volume defined in `pod.yaml` with the same name as a default volume replaces that default volume.
 - Use the standard `$patch: replace` or `$patch: delete` directives when a list must be replaced or removed instead of merged.
-- Templates can add mounts, environment variables, containers, and init containers; the defaults only fill what is missing. Additional volumes are restricted to the workspace PVC, `emptyDir`, and `configMap`.
+- Templates can add mounts, environment variables, containers, and init containers; the defaults only fill what is missing. Additional volumes are restricted to the workspace PVC, custom PVCs, `emptyDir`, `configMap`, and `secret`.
 - Define a `code-server` container to customize the IDE image, arguments, resources, or mounts. Set `browserVSCode: "false"` to omit the default sidecar.
 - The final pod must still contain a container named `workspace`; the defaults provide one if the template does not.
 
@@ -215,7 +235,7 @@ spec:
     - name: workspace
       env:
         - name: GOPATH
-          value: /home/dev/go
+          value: "{{ .WorkspacePath }}/go"
 ```
 
 ## Default templates
@@ -226,11 +246,11 @@ chart (or apply equivalent ConfigMaps) to use them.
 | Name | Image | Parameters | Notes |
 |------|-------|------------|-------|
 | `base` | `ghcr.io/slimaineb/poddy-workspace-base:latest` | cpu, memory, gpu, storage, storageClass, browserVSCode | Debian 12, Git, curl, sudo, SSH |
-| `go` | `ghcr.io/slimaineb/poddy-workspace:latest` | cpu, memory, gpu, storage, storageClass, browserVSCode | Go 1.25.5, `GOPATH=/home/dev/go`, larger defaults |
+| `go` | `ghcr.io/slimaineb/poddy-workspace:latest` | cpu, memory, gpu, storage, storageClass, browserVSCode | Go 1.25.5, `GOPATH=<workspacePath>/go`, larger defaults |
 | `node` | `ghcr.io/slimaineb/poddy-workspace-node:latest` | cpu, memory, gpu, storage, storageClass, browserVSCode | Node.js 22, npm, pnpm, Yarn, TypeScript, tsx |
 | `python` | `ghcr.io/slimaineb/poddy-workspace-python:latest` | cpu, memory, gpu, storage, storageClass, browserVSCode | Python 3.11, pip, venv, uv, build tools |
 
-All four rely on the pod defaults for SSH, the `/home/dev` home volume, security
+All four rely on the pod defaults for SSH, the workspace home volume, security
 context, resources, and the `code-server` sidecar. Their `pod.yaml` only adds
 the template-specific environment (`GOPATH`, `NODE_ENV`/`NPM_CONFIG_PREFIX`, or
 `PYTHONUNBUFFERED`), which keeps them easy to read and override. Set
@@ -379,14 +399,15 @@ No portal restart or `helm upgrade` of the portal is required. If the workspace 
 `ghcr.io/slimaineb/poddy-workspace-base` provides:
 - OpenSSH server on port 22
 - `dev` user (UID 1000), passwordless sudo
-- `/home/dev` home directory owned by `dev:dev`
-- `/usr/local/bin/poddy-ssh-start` — writes `SSH_AUTHORIZED_KEY` to `/home/dev/.ssh/authorized_keys` and starts `sshd`
+- `/home/dev` default home directory owned by `dev:dev` (templates may use another `workspacePath`)
+- `/usr/local/bin/poddy-ssh-start` — writes `SSH_AUTHORIZED_KEY` to the workspace home's `.ssh/authorized_keys` and starts `sshd`
+- `/usr/local/bin/poddy-shell` — login-shell wrapper that raises SSH session OOM scores so `sshd` survives memory pressure
 - `/usr/local/bin/poddy` and `/usr/local/bin/poddy-agent` — the workspace CLI helpers and outbound agent
 - `CMD ["/usr/sbin/sshd", "-D", "-e"]` (overridden by pod `command`)
 
-The workspace binaries live in `/usr/local/bin`, not in `/home/dev`. The Go
-template uses `/home/dev/go` only as `GOPATH`; the Go toolchain is installed in
-`/usr/local/go`.
+The workspace binaries live in `/usr/local/bin`, not in the workspace home. The
+Go template uses `<workspacePath>/go` only as `GOPATH`; the Go toolchain is
+installed in `/usr/local/go`.
 
 The pod defaults run `command: [{{ .SSHCommand | quote }}]`; a template can override it.
 If you override the command, you are responsible for preparing
@@ -395,13 +416,23 @@ If you override the command, you are responsible for preparing
 The default Helm configuration runs `poddy-agent` in the workspace container,
 so custom workspace images must include `/usr/local/bin/poddy-agent`;
 `poddy-ssh-start` starts it before `sshd`. The bundled workspace images already
-include it. Set `ssh.agent.sidecar=true` to use the portal image as a dedicated
-sidecar instead and keep custom images agent-free.
+include it.
 
-The persistent home volume is mounted at `/home/dev`. It shadows the image's
-home directory, so put shell defaults in `/etc/skel` (seeded on first start) or
-`/etc/profile.d`. `poddy-ssh-start` copies `.bashrc`, `.profile`, and
-`.bash_logout` from `/etc/skel` when they are missing.
+The base image sets `dev`'s login shell to `poddy-shell`. It raises SSH session
+OOM scores to 1000, so the kernel prefers killing user workloads over `sshd` and
+the agent. If the workspace container has `CAP_SYS_RESOURCE` (a trusted template
+can add it with `allowPrivileged: true`), `poddy-ssh-start` also lowers both to
+-1000. Custom images should install `poddy-shell` and set it as the login shell
+at build time when `/etc` is read-only; `poddy-ssh-start` otherwise updates
+`/etc/passwd` at runtime.
+
+The persistent home volume is mounted at the template's `workspacePath`
+(`/home/dev` by default). It shadows the image's home directory, so put shell
+defaults in `/etc/skel` (seeded on first start) or `/etc/profile.d`.
+`poddy-ssh-start` copies `.bashrc`, `.profile`, and `.bash_logout` from
+`/etc/skel` when they are missing. It also receives `PODDY_WORKSPACE_PATH`,
+updates the `dev` user's home in `/etc/passwd`, and writes keys under that path.
+Custom images that do not start as root must update the user home themselves.
 
 The repository uses these Dockerfiles:
 
@@ -501,7 +532,7 @@ The Helm chart's top-level `imagePullSecrets` applies only to the portal pods. U
 
 - The UI sends `parameters` from the create dialog (only declared parameters).
 - Deprecated API fields `cpu`, `memory`, `storage` in `CreateRequest` override parameters of the same name (for backward compatibility).
-- `storage` and `storageClass` are special: if `storage` is non-empty, the portal creates a PVC named `poddy-<workspace>` in the workspace namespace using the given `storageClass` (or default). The defaults mount it at `/home/dev`; a template can override the `workspace` volume or mount. Set `workspace.storageClass` in the Helm chart (or `PODDY_STORAGE_CLASS`) to apply a default when the template omits the parameter or leaves it empty.
+- `storage` and `storageClass` are special: if `storage` is non-empty, the portal creates a PVC named `poddy-<workspace>` in the workspace namespace using the given `storageClass` (or default). The defaults mount it at the template's `workspacePath` (`/home/dev` by default); a template can override the `workspace` volume or mount. Set `workspace.storageClass` in the Helm chart (or `PODDY_STORAGE_CLASS`) to apply a default when the template omits the parameter or leaves it empty.
 - Set `workspace.imageRegistry` in the Helm chart (or `PODDY_IMAGE_REGISTRY`) as a global fallback for workspace and sidecar images. Set `workspace.imagePullSecrets` (or `PODDY_WORKSPACE_IMAGE_PULL_SECRETS`) for a private mirror; the Secrets must exist in the workspace namespace.
 - Set `workspace.imageRegistryMap` (or `PODDY_IMAGE_REGISTRY_MAP`) for per-host mirrors. Keys are source hosts (`ghcr.io`, `docker.io`, `localhost:5000`) or `*`; values are target prefixes. Exact host wins, then `*`, then `imageRegistry`. An empty target leaves that host untouched. Poddy replaces the source host and keeps the repository path; already-rewritten images are left unchanged. Example:
 
@@ -513,7 +544,7 @@ The Helm chart's top-level `imagePullSecrets` applies only to the portal pods. U
       docker.io: mirror.example.com/docker
       "*": mirror.example.com/cache
   ```
-- If you don't want a PVC, set `storage` default to `""` in your template. The defaults then use an `emptyDir`; a template can still define additional PVCs of its own.
+- If you don't want a PVC, set `storage` default to `""` in your template. The defaults then use an `emptyDir`; a template can still define additional custom PVCs and Secret volumes.
 
 ## Validation & debugging
 

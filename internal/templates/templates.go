@@ -25,8 +25,9 @@ const (
 )
 
 var (
-	parameterName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9]*$`)
-	envName       = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	parameterName       = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]*$`)
+	envName             = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	workspacePathFormat = regexp.MustCompile(`^/(?:[A-Za-z0-9._@+-]+)(?:/[A-Za-z0-9._@+-]+)*$`)
 )
 
 type ParameterOption struct {
@@ -53,15 +54,17 @@ type ExternalAuth struct {
 }
 
 type Template struct {
-	Name         string         `json:"name" yaml:"name"`
-	DisplayName  string         `json:"displayName" yaml:"displayName"`
-	Description  string         `json:"description" yaml:"description"`
-	Image        string         `json:"image" yaml:"image"`
-	Version      string         `json:"version" yaml:"version"`
-	Parameters   []Parameter    `json:"parameters" yaml:"parameters"`
-	Links        []links.Link   `json:"links,omitempty" yaml:"links,omitempty"`
-	ExternalAuth []ExternalAuth `json:"externalAuth,omitempty" yaml:"externalAuth,omitempty"`
-	Pod          string         `json:"-" yaml:"-"`
+	Name            string         `json:"name" yaml:"name"`
+	DisplayName     string         `json:"displayName" yaml:"displayName"`
+	Description     string         `json:"description" yaml:"description"`
+	Image           string         `json:"image" yaml:"image"`
+	Version         string         `json:"version" yaml:"version"`
+	WorkspacePath   string         `json:"workspacePath,omitempty" yaml:"workspacePath,omitempty"`
+	AllowPrivileged bool           `json:"allowPrivileged,omitempty" yaml:"allowPrivileged,omitempty"`
+	Parameters      []Parameter    `json:"parameters" yaml:"parameters"`
+	Links           []links.Link   `json:"links,omitempty" yaml:"links,omitempty"`
+	ExternalAuth    []ExternalAuth `json:"externalAuth,omitempty" yaml:"externalAuth,omitempty"`
+	Pod             string         `json:"-" yaml:"-"`
 }
 
 type Info struct {
@@ -99,16 +102,17 @@ type Source struct {
 }
 
 type Data struct {
-	Name           string
-	Namespace      string
-	PodName        string
-	PVCName        string
-	Image          string
-	Parameters     map[string]string
-	Storage        string
-	AuthorizedKeys string
-	SSHCommand     string
-	WorkspacePath  string
+	Name            string
+	Namespace       string
+	PodName         string
+	PVCName         string
+	Image           string
+	Parameters      map[string]string
+	Storage         string
+	AuthorizedKeys  string
+	SSHCommand      string
+	WorkspacePath   string
+	AllowPrivileged bool
 }
 
 func (d Data) Param(name string) string {
@@ -401,6 +405,9 @@ func (t *Template) validate() error {
 	if err := links.Validate(t.Links); err != nil {
 		return err
 	}
+	if err := validateWorkspacePathTemplate(t.WorkspacePath); err != nil {
+		return err
+	}
 
 	seenAuth := map[string]bool{}
 	for _, auth := range t.ExternalAuth {
@@ -522,6 +529,60 @@ func (c *Catalog) Get(name string) (*Template, error) {
 	return t, nil
 }
 
+func (t *Template) ResolveWorkspacePath(params map[string]string) (string, error) {
+	raw := strings.TrimSpace(t.WorkspacePath)
+	if raw == "" {
+		raw = WorkspacePath
+	}
+	resolved := make(map[string]string, len(t.Parameters)+len(params))
+	for _, parameter := range t.Parameters {
+		resolved[parameter.Name] = parameter.Default
+	}
+	for name, value := range params {
+		resolved[name] = value
+	}
+	tmpl, err := workspacePathTemplate(raw)
+	if err != nil {
+		return "", err
+	}
+	var buf bytes.Buffer
+	if err := tmpl.Execute(&buf, Data{Parameters: resolved}); err != nil {
+		return "", fmt.Errorf("render workspacePath: %w", err)
+	}
+	return normalizeWorkspacePath(buf.String())
+}
+
+func validateWorkspacePathTemplate(raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	_, err := workspacePathTemplate(raw)
+	return err
+}
+
+func workspacePathTemplate(raw string) (*template.Template, error) {
+	tmpl, err := template.New("workspacePath").Option("missingkey=error").Parse(raw)
+	if err != nil {
+		return nil, fmt.Errorf("invalid workspacePath: %w", err)
+	}
+	return tmpl, nil
+}
+
+func normalizeWorkspacePath(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", fmt.Errorf("workspacePath is empty")
+	}
+	cleaned := path.Clean(value)
+	if cleaned != value {
+		return "", fmt.Errorf("workspacePath %q must be a clean absolute path", value)
+	}
+	if !workspacePathFormat.MatchString(cleaned) {
+		return "", fmt.Errorf("workspacePath %q must be an absolute path without spaces or special components", value)
+	}
+	return cleaned, nil
+}
+
 func (t *Template) Resolve(input map[string]string) (map[string]string, error) {
 	params := make(map[string]string, len(t.Parameters))
 	for _, p := range t.Parameters {
@@ -550,7 +611,14 @@ func (t *Template) Render(data Data) (*corev1.Pod, error) {
 		data.Image = t.Image
 	}
 	if data.WorkspacePath == "" {
-		data.WorkspacePath = WorkspacePath
+		workspacePath, err := t.ResolveWorkspacePath(data.Parameters)
+		if err != nil {
+			return nil, err
+		}
+		data.WorkspacePath = workspacePath
+	}
+	if t.AllowPrivileged {
+		data.AllowPrivileged = true
 	}
 	if data.Storage == "" {
 		data.Storage = data.Parameters["storage"]

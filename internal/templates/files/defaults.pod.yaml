@@ -12,6 +12,10 @@ spec:
       env:
         - name: SSH_AUTHORIZED_KEY
           value: {{ .AuthorizedKeys | quote }}
+        - name: HOME
+          value: {{ .WorkspacePath | quote }}
+        - name: PODDY_WORKSPACE_PATH
+          value: {{ .WorkspacePath | quote }}
       workingDir: {{ .WorkspacePath | quote }}
       ports:
         - name: ssh

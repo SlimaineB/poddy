@@ -1,24 +1,63 @@
 #!/bin/sh
 set -e
 
+# Best effort: if the container has CAP_SYS_RESOURCE, lower sshd's OOM score so
+# the kernel protects it. Without the capability this is a no-op and sshd keeps
+# the default score while SSH sessions are raised by poddy-shell.
+printf '%s\n' -1000 > /proc/self/oom_score_adj 2>/dev/null || true
+
+WORKSPACE_HOME="${PODDY_WORKSPACE_PATH:-/home/dev}"
+
 # Keep the legacy /workspace path usable for images that still use it, while
-# /home/dev is the primary persistent workspace home.
-chown dev:dev /home/dev /workspace 2>/dev/null || true
+# WORKSPACE_HOME is the primary persistent workspace home.
+chown dev:dev "$WORKSPACE_HOME" /workspace 2>/dev/null || true
+
+# sshd resolves the user's home from /etc/passwd. Update it so SSH sessions land
+# in the template's workspacePath instead of the image's baked-in /home/dev.
+if [ "$WORKSPACE_HOME" != "/home/dev" ] && command -v usermod >/dev/null 2>&1; then
+  usermod -d "$WORKSPACE_HOME" dev 2>/dev/null || echo "poddy-ssh-start: cannot update dev home to $WORKSPACE_HOME" >&2
+fi
+
+# Route SSH sessions through poddy-shell, which raises their OOM score so the
+# kernel prefers killing user workloads instead of sshd. Keep the image's shell
+# so custom images continue to use bash, zsh, fish, etc.
+if [ -x /usr/local/bin/poddy-shell ] && command -v usermod >/dev/null 2>&1; then
+  current_shell=$(getent passwd dev 2>/dev/null | cut -d: -f7)
+  case "$current_shell" in
+    ""|/usr/local/bin/poddy-shell)
+      if [ ! -s /etc/poddy/user-shell ]; then
+        current_shell=/bin/bash
+      else
+        current_shell=
+      fi
+      ;;
+  esac
+  if [ -n "$current_shell" ]; then
+    mkdir -p /etc/poddy /run/poddy 2>/dev/null || true
+    printf '%s\n' "$current_shell" > /etc/poddy/user-shell 2>/dev/null \
+      || printf '%s\n' "$current_shell" > /run/poddy/user-shell 2>/dev/null \
+      || true
+  fi
+  if [ "$(getent passwd dev 2>/dev/null | cut -d: -f7)" != "/usr/local/bin/poddy-shell" ]; then
+    usermod -s /usr/local/bin/poddy-shell dev 2>/dev/null \
+      || echo "poddy-ssh-start: cannot install OOM-protecting shell wrapper" >&2
+  fi
+fi
 
 # The PV can be mounted 2777 by the provisioner; sshd StrictModes rejects that.
-chmod 700 /home/dev
+chmod 700 "$WORKSPACE_HOME"
 
-mkdir -p /home/dev/.ssh /home/dev/.npm-global /home/dev/.local/bin /home/dev/go/bin
-chown dev:dev /home/dev/.npm-global /home/dev/.local/bin /home/dev/go/bin
+mkdir -p "$WORKSPACE_HOME/.ssh" "$WORKSPACE_HOME/.npm-global" "$WORKSPACE_HOME/.local/bin" "$WORKSPACE_HOME/go/bin"
+chown dev:dev "$WORKSPACE_HOME/.npm-global" "$WORKSPACE_HOME/.local/bin" "$WORKSPACE_HOME/go/bin"
 for file in .bashrc .profile .bash_logout; do
-  if [ ! -e "/home/dev/$file" ] && [ -e "/etc/skel/$file" ]; then
-    cp "/etc/skel/$file" "/home/dev/$file"
+  if [ ! -e "$WORKSPACE_HOME/$file" ] && [ -e "/etc/skel/$file" ]; then
+    cp "/etc/skel/$file" "$WORKSPACE_HOME/$file"
   fi
 done
-chown dev:dev /home/dev/.bashrc /home/dev/.profile /home/dev/.bash_logout 2>/dev/null || true
+chown dev:dev "$WORKSPACE_HOME/.bashrc" "$WORKSPACE_HOME/.profile" "$WORKSPACE_HOME/.bash_logout" 2>/dev/null || true
 
 # Apply the user's dotfiles repository before sshd starts. The helper skips
-# .ssh, never blocks SSH on a failed clone, and keeps /home/dev owned by dev.
+# .ssh, never blocks SSH on a failed clone, and keeps WORKSPACE_HOME owned by dev.
 if [ -n "${PODDY_DOTFILES_URL:-}" ] && [ -x /usr/local/bin/poddy-dotfiles ]; then
   /usr/local/bin/poddy-dotfiles || echo "poddy-dotfiles failed; continuing without dotfiles" >&2
 fi
@@ -29,28 +68,28 @@ fi
 # the user's home with safe ownership and keep it in sync when the Secret
 # changes. Keep the legacy env-based file for deployments without the mount.
 install_keys() {
-  cp /etc/poddy/ssh/authorized_keys /home/dev/.ssh/authorized_keys.new
-  chown dev:dev /home/dev/.ssh/authorized_keys.new
-  chmod 600 /home/dev/.ssh/authorized_keys.new
-  mv /home/dev/.ssh/authorized_keys.new /home/dev/.ssh/authorized_keys
+  cp /etc/poddy/ssh/authorized_keys "$WORKSPACE_HOME/.ssh/authorized_keys.new"
+  chown dev:dev "$WORKSPACE_HOME/.ssh/authorized_keys.new"
+  chmod 600 "$WORKSPACE_HOME/.ssh/authorized_keys.new"
+  mv "$WORKSPACE_HOME/.ssh/authorized_keys.new" "$WORKSPACE_HOME/.ssh/authorized_keys"
 }
 
 if [ -f /etc/poddy/ssh/authorized_keys ]; then
   install_keys
   (
     while sleep 2; do
-      if ! cmp -s /etc/poddy/ssh/authorized_keys /home/dev/.ssh/authorized_keys; then
+      if ! cmp -s /etc/poddy/ssh/authorized_keys "$WORKSPACE_HOME/.ssh/authorized_keys"; then
         install_keys
       fi
     done
   ) &
 else
-  printf '%s\n' "$SSH_AUTHORIZED_KEY" > /home/dev/.ssh/authorized_keys
-  chown dev:dev /home/dev/.ssh/authorized_keys
-  chmod 600 /home/dev/.ssh/authorized_keys
+  printf '%s\n' "$SSH_AUTHORIZED_KEY" > "$WORKSPACE_HOME/.ssh/authorized_keys"
+  chown dev:dev "$WORKSPACE_HOME/.ssh/authorized_keys"
+  chmod 600 "$WORKSPACE_HOME/.ssh/authorized_keys"
 fi
-chown -R dev:dev /home/dev/.ssh
-chmod 700 /home/dev/.ssh
+chown -R dev:dev "$WORKSPACE_HOME/.ssh"
+chmod 700 "$WORKSPACE_HOME/.ssh"
 
 run_agent() {
   while :; do
@@ -59,18 +98,16 @@ run_agent() {
   done
 }
 
-if [ "${PODDY_AGENT_SIDECAR:-}" != "true" ] && [ -x /usr/local/bin/poddy-agent ]; then
-  if [ -n "${PODDY_AGENT_URL:-}" ] && [ -n "${PODDY_AGENT_TOKEN:-}" ]; then
-    (
-      run_agent -url "$PODDY_AGENT_URL" -token "$PODDY_AGENT_TOKEN" -workspace "${PODDY_WORKSPACE_NAME:-}"
-    ) &
-  fi
+if [ -x /usr/local/bin/poddy-agent ] && [ -n "${PODDY_AGENT_URL:-}" ] && [ -n "${PODDY_AGENT_TOKEN:-}" ]; then
+  (
+    run_agent -url "$PODDY_AGENT_URL" -token "$PODDY_AGENT_TOKEN" -workspace "${PODDY_WORKSPACE_NAME:-}"
+  ) &
 fi
 
 # Keep the host key in the persistent home so clients can pin it across pod
 # restarts. The portal's generated SSH config uses accept-new, which trusts the
 # first key and rejects a later change.
-HOST_KEY=/home/dev/.ssh/poddy_ssh_host_ed25519_key
+HOST_KEY="$WORKSPACE_HOME/.ssh/poddy_ssh_host_ed25519_key"
 if [ ! -s "$HOST_KEY" ]; then
   rm -f "$HOST_KEY" "$HOST_KEY.pub"
   if ! ssh-keygen -q -t ed25519 -N '' -f "$HOST_KEY"; then
