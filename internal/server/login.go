@@ -54,7 +54,7 @@ func (s *Server) serveLogin(w http.ResponseWriter, next, message string, status 
 	_ = tpl.Execute(w, loginData{
 		Next:         next,
 		Error:        message,
-		OIDC:         s.OIDC != nil,
+		OIDC:         s.OIDC.Load() != nil,
 		TokenEnabled: s.Token != "",
 	})
 }

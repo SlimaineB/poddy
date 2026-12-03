@@ -456,10 +456,10 @@ workspaces still count because their volumes and metadata exist.
 
 ### RBAC changes do not appear
 
-PostgreSQL is authoritative and `poddy-rbac` is a mirror. Check that
-`rbac.createConfigMap` is not overwriting a UI-managed document on every Helm
-upgrade. Set it to `false` after the initial seed if admins manage access from
-the UI.
+PostgreSQL is authoritative and `poddy-rbac` is a mirror. The chart seeds the
+ConfigMap only when it does not exist and preserves the live `rbac.yaml` on
+upgrades. If an older chart overwrote it, set `rbac.createConfigMap: false` and
+save the document again from the UI.
 
 ## Performance
 

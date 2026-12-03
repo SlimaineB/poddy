@@ -225,7 +225,7 @@ name (without the leading `v`) is used.
 | `defaultTemplate` | `base` | Default workspace template. |
 | `rbac.create` | `true` | Create Role/RoleBinding. |
 | `rbac.configMapName` | `""` (`<fullname>-rbac`) | RBAC ConfigMap name. |
-| `rbac.createConfigMap` | `true` | Seed the RBAC ConfigMap on install. |
+| `rbac.createConfigMap` | `true` | Seed the RBAC ConfigMap when absent; preserve live data on upgrade. |
 | `rbac.admins` | `[]` | Global admins (emails, `user:`, `group:`). |
 | `rbac.auditors` | `[]` | Read-only audit viewers (emails, `user:`, `group:`). |
 | `rbac.teams` | `{}` | Teams, members, and optional quota defaults. |
@@ -246,7 +246,7 @@ name (without the leading `v`) is used.
 
 ## Workspace templates
 
-Templates are not part of this chart. Install the separate [`poddy-templates`](../poddy-templates) chart, or apply labeled ConfigMaps directly:
+Templates are not part of this chart. Install the separate [`poddy-templates`](../poddy-templates) chart, or apply labeled ConfigMaps directly. The portal stays not ready (`/readyz` returns 503) until the configured `defaultTemplate` is loaded:
 
 ```yaml
 metadata:
@@ -511,7 +511,7 @@ rbac:
         - backend
 ```
 
-The portal writes the RBAC document to the ConfigMap at runtime. `helm upgrade` re-applies these seed values; set `rbac.createConfigMap: false` after the initial install if admins should manage access only from the UI. See [RBAC](https://slimaineb.github.io/poddy/rbac/).
+The portal writes the RBAC document to the ConfigMap at runtime. The chart seeds it only when absent and preserves the live `rbac.yaml` on upgrades, so UI-managed assignments are not overwritten. Set `rbac.createConfigMap: false` to manage the ConfigMap entirely outside Helm. See [RBAC](https://slimaineb.github.io/poddy/rbac/).
 
 ## Security
 

@@ -127,20 +127,16 @@ les 2 régions du test « APE » étaient dans le même cluster EU : pas d'infra
       Corrigé : `ssh.service.loadBalancerClass` (comme `http.service.loadBalancerClass`).
       En multi-région, le forwarding portal-native supprime même le besoin d'un
       LoadBalancer SSH par région.
-- [ ] **Aucun template embarqué → install « vide »** : 0.1.9 n'embarque pas les templates
-      (`defaultTemplate: base`). Le portail liste 6 templates mais toute création échoue tant
-      que `poddy-templates` n'est pas installé. Attendu : dépendance/auto-install des
-      templates, NOTES explicites, validation au démarrage (erreur claire si
-      `defaultTemplate` introuvable), ou template `base` minimal embarqué.
-- [ ] **Conflit Helm sur `poddy-rbac` au 2e upgrade** : `rbac.createConfigMap=true` (défaut)
-      + portail qui écrit dans le ConfigMap → upgrade suivant :
-      `Apply failed with 1 conflict: conflict with "poddy" using v1: .data.rbac.yaml`.
-      Attendu : défaut `false` (seed one-shot), `helm.sh/resource-policy: keep`, ou séparer
-      le seed du ConfigMap mutable.
-- [ ] **OIDC discovery fatale au démarrage** : si l'IdP (Dex) n'est pas prêt ou si l'issuer
-      change, le portail sort au démarrage et le rollout Helm timeout avec un message peu
-      clair. Attendu : retry/backoff (cf. `metadata.OpenWithRetry`) ou readiness/event
-      explicite, pas un crashloop silencieux.
+- [x] **Aucun template embarqué → install « vide »** : le portail reste désormais vivant mais
+      `/readyz` renvoie 503 avec le nom du `defaultTemplate` manquant, log un message explicite
+      après 15s et les NOTES donnent la commande `poddy-templates`. Le rollout ne se termine
+      donc plus silencieusement avec un catalogue vide.
+- [x] **Conflit Helm sur `poddy-rbac` au 2e upgrade** : le chart seed uniquement quand le
+      ConfigMap est absent et, sur upgrade, réutilise le `rbac.yaml` live via `lookup` ; les
+      écritures du portail ne sont plus écrasées et Helm ne conflit plus.
+- [x] **OIDC discovery fatale au démarrage** : découverte OIDC lancée en arrière-plan avec
+      backoff 2s→30s ; le portail répond à `/healthz`, reste non-Ready avec la raison exposée
+      sur `/readyz`, puis active l'authentification dès que l'IdP répond.
 
 ### P2 — confort / prod
 

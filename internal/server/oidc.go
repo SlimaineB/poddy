@@ -10,20 +10,21 @@ import (
 )
 
 func (s *Server) oidcLogin(w http.ResponseWriter, r *http.Request) {
-	if s.OIDC == nil {
+	oidcAuth := s.OIDC.Load()
+	if oidcAuth == nil {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
 
 	next := safeNext(r.URL.Query().Get("next"))
 	redirectURL := auth.RedirectURL(r, s.OIDCRedirectURL)
-	authURL, flow, err := s.OIDC.BeginURL(next, redirectURL)
+	authURL, flow, err := oidcAuth.BeginURL(next, redirectURL)
 	if err != nil {
 		http.Error(w, "oidc: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 
-	value, err := s.OIDC.SignFlow(flow)
+	value, err := oidcAuth.SignFlow(flow)
 	if err != nil {
 		http.Error(w, "oidc: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -43,7 +44,8 @@ func (s *Server) oidcLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
-	if s.OIDC == nil {
+	oidcAuth := s.OIDC.Load()
+	if oidcAuth == nil {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
@@ -65,7 +67,7 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		s.serveLogin(w, "/", "SSO session expired, please try again.", http.StatusUnauthorized)
 		return
 	}
-	flow, err := s.OIDC.ParseFlow(cookie.Value)
+	flow, err := oidcAuth.ParseFlow(cookie.Value)
 	if err != nil {
 		s.auditOIDC(r, "denied", "", "invalid SSO state")
 		s.serveLogin(w, "/", "Invalid SSO state, please try again.", http.StatusUnauthorized)
@@ -83,7 +85,7 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := s.OIDC.Complete(r.Context(), code, flow)
+	user, err := oidcAuth.Complete(r.Context(), code, flow)
 	if err != nil {
 		log.Printf("oidc callback: %v", err)
 		s.auditOIDC(r, "error", "", err.Error())
@@ -106,7 +108,7 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	value, err := s.OIDC.SignSession(user)
+	value, err := oidcAuth.SignSession(user)
 	if err != nil {
 		s.auditOIDC(r, "error", ownerID(user), err.Error())
 		http.Error(w, "oidc: "+err.Error(), http.StatusInternalServerError)
@@ -118,7 +120,7 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		Name:     sessionCookie,
 		Value:    value,
 		Path:     "/",
-		MaxAge:   int(s.OIDC.SessionTTL().Seconds()),
+		MaxAge:   int(oidcAuth.SessionTTL().Seconds()),
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   secureRequest(r),

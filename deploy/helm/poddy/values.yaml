@@ -76,9 +76,9 @@ rbac:
   # ConfigMap used for global admins, teams and template assignments.
   # Defaults to "<fullname>-rbac".
   configMapName: ""
-  # Seed the ConfigMap on install. The portal writes runtime changes to it, so
-  # either manage access only through the UI or set createConfigMap=false after
-  # the initial install to avoid helm upgrade overwriting assignments.
+  # Seed the ConfigMap when it does not exist. On upgrades, the chart preserves
+  # the live rbac.yaml already stored in the ConfigMap, so portal writes are not
+  # overwritten. Set false to manage the ConfigMap entirely outside Helm.
   createConfigMap: true
   admins: []
   # Auditors can read the audit trail but cannot change workspaces, templates,

@@ -68,7 +68,11 @@ type Server struct {
 	CLITokens         clitoken.Store
 	VSCodeExtension   extension.Metadata
 
-	OIDC            *auth.OIDC
+	// OIDC is populated asynchronously after discovery succeeds so the portal
+	// can start and answer health checks while the identity provider is down.
+	OIDC            atomic.Pointer[auth.OIDC]
+	OIDCConfigured  bool
+	OIDCStatus      func() (bool, string)
 	OIDCRedirectURL string
 
 	RBAC        rbac.ConfigStore
@@ -274,6 +278,20 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "2")
 		http.Error(w, "region tunnel is not connected", http.StatusServiceUnavailable)
 		return
+	}
+	if s.OIDCStatus != nil {
+		if ready, reason := s.OIDCStatus(); !ready {
+			w.Header().Set("Retry-After", "2")
+			http.Error(w, "OIDC discovery is not ready: "+reason, http.StatusServiceUnavailable)
+			return
+		}
+	}
+	if s.Workspaces != nil && s.Workspaces.Templates != nil && s.Workspaces.DefaultTemplate != "" {
+		if _, err := s.Workspaces.Templates.Get(s.Workspaces.DefaultTemplate); err != nil {
+			w.Header().Set("Retry-After", "2")
+			http.Error(w, "default workspace template is not loaded: "+err.Error()+"; install poddy-templates in the workspace namespace", http.StatusServiceUnavailable)
+			return
+		}
 	}
 	_, _ = w.Write([]byte("ok"))
 }

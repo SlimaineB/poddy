@@ -33,7 +33,7 @@ func newRBACServer(t *testing.T, cfg rbac.Config) *Server {
 
 func sessionFor(t *testing.T, s *Server, user auth.User) *http.Cookie {
 	t.Helper()
-	value, err := s.OIDC.SignSession(user)
+	value, err := s.OIDC.Load().SignSession(user)
 	if err != nil {
 		t.Fatal(err)
 	}

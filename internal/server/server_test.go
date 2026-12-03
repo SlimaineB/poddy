@@ -215,6 +215,57 @@ func TestHealthIsPublic(t *testing.T) {
 	}
 }
 
+func TestReadinessRequiresDefaultTemplate(t *testing.T) {
+	s := newTestServer("secret")
+	s.Workspaces.DefaultTemplate = "missing"
+
+	rec := request(t, s, http.MethodGet, "/readyz", nil)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("ready status = %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "default workspace template is not loaded") {
+		t.Fatalf("body = %q", rec.Body.String())
+	}
+
+	s.Workspaces.DefaultTemplate = "base"
+	if rec := request(t, s, http.MethodGet, "/readyz", nil); rec.Code != http.StatusOK {
+		t.Fatalf("ready status = %d", rec.Code)
+	}
+}
+
+func TestReadinessWaitsForOIDCDiscovery(t *testing.T) {
+	s := newTestServer("secret")
+	s.OIDCStatus = func() (bool, string) { return false, "provider discovery is pending" }
+
+	rec := request(t, s, http.MethodGet, "/readyz", nil)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("ready status = %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "OIDC discovery is not ready") {
+		t.Fatalf("body = %q", rec.Body.String())
+	}
+
+	s.OIDCStatus = func() (bool, string) { return true, "" }
+	if rec := request(t, s, http.MethodGet, "/readyz", nil); rec.Code != http.StatusOK {
+		t.Fatalf("ready status = %d", rec.Code)
+	}
+}
+
+func TestPendingOIDCDoesNotEnableLocalAuth(t *testing.T) {
+	s := newTestServer("")
+	s.OIDCConfigured = true
+
+	rec := request(t, s, http.MethodGet, "/api/me", nil)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("api status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	rec = request(t, s, http.MethodGet, "/", nil)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("html status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestRegionModeReadinessRequiresTunnel(t *testing.T) {
 	s := newTestServer("secret")
 	s.RegionMode = true

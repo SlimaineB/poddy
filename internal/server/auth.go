@@ -22,6 +22,10 @@ type identity struct {
 	Admin  bool
 }
 
+func (s *Server) oidcEnabled() bool {
+	return s.OIDCConfigured || s.OIDC.Load() != nil
+}
+
 func (s *Server) auth(next http.Handler) http.Handler {
 	if s.RegionMode {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -37,7 +41,7 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		})
 	}
-	if s.Token == "" && s.OIDC == nil {
+	if s.Token == "" && !s.oidcEnabled() {
 		return next
 	}
 
@@ -67,8 +71,13 @@ func (s *Server) auth(next http.Handler) http.Handler {
 
 		s.Metrics.AuthAttempt("none", "denied")
 		if wantsHTML(r) {
-			if s.OIDC != nil {
+			if s.OIDC.Load() != nil {
 				http.Redirect(w, r, "/oidc/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
+				return
+			}
+			if s.OIDCConfigured && s.Token == "" {
+				w.Header().Set("Retry-After", "2")
+				http.Error(w, "OIDC discovery is not ready", http.StatusServiceUnavailable)
 				return
 			}
 			s.serveLogin(w, r.URL.RequestURI(), "", http.StatusUnauthorized)
@@ -189,9 +198,9 @@ func (s *Server) identify(r *http.Request) (*identity, bool) {
 		}
 		return &identity{Method: "region", User: claims.User, Admin: claims.Admin}, true
 	}
-	if s.OIDC != nil {
+	if oidcAuth := s.OIDC.Load(); oidcAuth != nil {
 		if cookie, err := r.Cookie(sessionCookie); err == nil {
-			if user, err := s.OIDC.ParseSession(cookie.Value); err == nil {
+			if user, err := oidcAuth.ParseSession(cookie.Value); err == nil {
 				return &identity{Method: "oidc", User: user}, true
 			}
 		}

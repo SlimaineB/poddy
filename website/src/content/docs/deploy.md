@@ -494,7 +494,7 @@ The portal stores global admins, teams, and per-template access in PostgreSQL `r
 - A template without an entry is public.
 - Workspace ownership is stored in the `poddy.io/owner` pod annotation; non-admins see only their own workspaces.
 
-See [rbac.md](rbac.md) for the document format, matching rules, and API. The chart's `rbac.createConfigMap` defaults to `true`; `helm upgrade` will re-apply the seed values. Set it to `false` after the first install if admins should manage access only from the UI.
+See [rbac.md](rbac.md) for the document format, matching rules, and API. The chart's `rbac.createConfigMap` defaults to `true`; it seeds the ConfigMap only when absent and preserves the live document on later upgrades. Set it to `false` to manage access entirely outside Helm.
 
 ## Prometheus metrics
 

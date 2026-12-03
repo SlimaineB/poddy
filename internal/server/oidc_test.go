@@ -47,7 +47,7 @@ func newOIDCTestServer(t *testing.T) (*Server, *httptest.Server) {
 	}
 
 	s := newTestServer("")
-	s.OIDC = o
+	s.OIDC.Store(o)
 	return s, provider
 }
 
@@ -99,7 +99,7 @@ func TestOIDCMiddlewareRedirectsToSSO(t *testing.T) {
 
 func TestOIDCSessionAuthorizesAPI(t *testing.T) {
 	s, _ := newOIDCTestServer(t)
-	session, err := s.OIDC.SignSession(auth.User{
+	session, err := s.OIDC.Load().SignSession(auth.User{
 		Subject:  "sub-1",
 		Username: "alice",
 		Email:    "alice@example.com",

@@ -252,7 +252,7 @@ another volume requires access to both the source and target volumes. See
 rbac:
   create: true
   configMapName: ""        # default "<fullname>-rbac"
-  createConfigMap: true    # seed the ConfigMap on install
+  createConfigMap: true    # seed on first install, preserve live data on upgrade
   admins:
     - admin@example.com
   auditors:
@@ -279,7 +279,7 @@ rbac:
         - backend
 ```
 
-The chart adds the ConfigMap permissions to the portal Role. `helm upgrade` re-applies the seed values; if admins have edited access in the UI, either set `rbac.createConfigMap: false` after the initial install or keep the values in sync. The portal's writes are lost only if a later `helm upgrade` overwrites the ConfigMap.
+The chart adds the ConfigMap permissions to the portal Role. It seeds the ConfigMap only when it does not exist; on upgrades it renders the live `rbac.yaml` already stored in the ConfigMap, so portal writes are preserved. Set `rbac.createConfigMap: false` to manage the ConfigMap entirely outside Helm.
 
 ## Local demo
 

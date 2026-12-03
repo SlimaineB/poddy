@@ -218,7 +218,7 @@ func (s *Server) auditEvent(r *http.Request, event metadata.Event) {
 func (s *Server) auditActor(r *http.Request) (string, string) {
 	id, ok := s.identify(r)
 	if !ok {
-		if s.Token == "" && s.OIDC == nil {
+		if s.Token == "" && !s.oidcEnabled() {
 			return "local", "system"
 		}
 		return "", ""

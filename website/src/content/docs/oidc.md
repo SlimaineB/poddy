@@ -161,6 +161,7 @@ The portal reads the username, email and groups from the ID token. If a claim is
 - Sessions are signed with `PODDY_OIDC_SESSION_KEY`. If unset, a random key is generated at startup (sessions are lost on restart and not shared across replicas).
 - For `replicaCount > 1`, set a stable 32-byte key (or `oidc.existingSecret`). The chart fails if neither is set.
 - Default session lifetime is 12h; sign-out clears the cookie.
+- If the provider is not reachable at startup, the portal keeps running and retries discovery in the background (2s backoff, capped at 30s). `/healthz` stays healthy and `/readyz` returns 503 with the discovery error until the provider answers.
 - Token auth remains available when `auth.token` is set. To require SSO only, leave `auth.token` empty and do not set `PODDY_TOKEN`.
 - RBAC is authoritative in PostgreSQL and shared by every replica; the `poddy-rbac` ConfigMap is a materialized mirror.
 

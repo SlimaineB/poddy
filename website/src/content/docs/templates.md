@@ -18,7 +18,7 @@ Templates are not embedded in the portal. The portal loads them from these sourc
 1. **Local directory** given by `-templates-dir` (or `PODDY_TEMPLATES_DIR`). It accepts either subdirectories (`node/template.yaml`, `node/pod.yaml`) or flat files (`node.template.yaml`, `node.pod.yaml`). The portal watches the directory and reloads on change.
 2. **Kubernetes ConfigMaps** labeled `poddy.io/template=true` in the workspace namespace. Each ConfigMap contains `template.yaml` and `pod.yaml`. The portal watches them and reloads in place, so templates can be pushed at any time without restarting the portal.
 
-The **default** `base`, `go`, `node` and `python` templates ship in the separate `poddy-templates` Helm chart, which deploys them as labeled ConfigMaps. The portal starts with an empty catalog and cannot create workspaces until templates are installed.
+The **default** `base`, `go`, `node` and `python` templates ship in the separate `poddy-templates` Helm chart, which deploys them as labeled ConfigMaps. The portal starts without templates and stays not ready (`/readyz` returns 503) until the configured `defaultTemplate` is loaded; install the templates chart or apply labeled ConfigMaps to finish the rollout.
 
 For ConfigMaps, the template name comes from the `poddy.io/template-name` label, or from the ConfigMap name when the label is absent. It must match `name` in `template.yaml`.
 

@@ -44,7 +44,7 @@ func (s *Server) currentIdentity(r *http.Request) (*identity, bool) {
 	if s.RegionMode {
 		return nil, false
 	}
-	if s.Token == "" && s.OIDC == nil {
+	if s.Token == "" && !s.oidcEnabled() {
 		return &identity{Method: "none", User: auth.User{Username: "local"}}, true
 	}
 	return nil, false

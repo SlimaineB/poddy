@@ -23,10 +23,19 @@ SSO issuer: {{ .Values.oidc.issuer }}
 {{- if not .Values.oidc.redirectUrl }}
 Make sure the provider callback is set to https://<your-host>/oidc/callback
 {{- end }}
+If the provider is not reachable yet, the portal stays up, keeps retrying
+discovery in the background, and reports /readyz as unavailable until it works.
 {{- end }}
 
 Workspace namespace: {{ include "poddy.workspaceNamespace" . }}
 Workspace lifecycle: stop/start/restart from the UI (stopped specs are kept in the {{ include "poddy.stateConfigMapName" . }} ConfigMap).
+
+Workspace templates are installed separately from this chart. The portal needs
+the default template "{{ .Values.defaultTemplate }}" in the workspace namespace;
+until it is loaded, /readyz reports "default workspace template is not loaded".
+If you have not installed them yet:
+  helm upgrade --install poddy-templates oci://ghcr.io/slimaineb/charts/poddy-templates \
+    --namespace {{ include "poddy.workspaceNamespace" . }} --version {{ .Chart.Version }}
 
 {{- if .Values.ssh.enabled }}
 {{- if .Values.regionManager.enabled }}

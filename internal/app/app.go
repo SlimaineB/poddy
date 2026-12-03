@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -179,6 +180,18 @@ func Run(ctx context.Context, args []string) error {
 	}
 	log.Printf("watching template ConfigMaps in namespace %s", cfg.Namespace)
 	go k8s.WatchTemplates(ctx, client, cfg.Namespace, catalog)
+	go func() {
+		timer := time.NewTimer(15 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		if _, err := catalog.Get(cfg.DefaultTemplate); err != nil {
+			log.Printf("templates: default template %q is not loaded; install poddy-templates in namespace %s or apply labeled template ConfigMaps; /readyz will stay unavailable until it appears", cfg.DefaultTemplate, cfg.Namespace)
+		}
+	}()
 
 	allowUnmapped := cfg.SSHAllowUnmappedKeys || (cfg.Token == "" && cfg.OIDCIssuer == "")
 	keys, keyring, editor, err := loadSSHKeys(cfg, allowUnmapped)
@@ -354,11 +367,6 @@ func Run(ctx context.Context, args []string) error {
 
 	forwards := server.NewForwarder()
 	defer forwards.Close()
-
-	oidcAuth, err := newOIDC(ctx, cfg)
-	if err != nil {
-		return err
-	}
 
 	sshKeyPath := "~/.ssh/id_ed25519"
 	windows := false
@@ -631,12 +639,37 @@ func Run(ctx context.Context, args []string) error {
 			ReleaseURL:  cfg.VSCodeExtensionReleaseURL,
 			DownloadURL: cfg.VSCodeExtensionDownloadURL,
 		},
-		OIDC:            oidcAuth,
+		OIDCConfigured:  oidcConfigured(cfg),
 		OIDCRedirectURL: cfg.OIDCRedirectURL,
 
 		ExternalAuth:             externalAuth,
 		ExternalAuthURL:          cfg.ExternalAuthURL,
 		ExternalAuthRedirectBase: cfg.ExternalAuthRedirectBase,
+	}
+
+	if oidcConfigured(cfg) {
+		var discoveryErr atomic.Value
+		srv.OIDCStatus = func() (bool, string) {
+			if srv.OIDC.Load() != nil {
+				return true, ""
+			}
+			if reason, ok := discoveryErr.Load().(string); ok && reason != "" {
+				return false, reason
+			}
+			return false, "provider discovery is pending"
+		}
+		go func() {
+			oidcAuth, err := waitOIDC(ctx, cfg, func(err error) {
+				discoveryErr.Store(err.Error())
+			})
+			if err != nil {
+				if ctx.Err() == nil {
+					log.Printf("oidc: discovery stopped: %v", err)
+				}
+				return
+			}
+			srv.OIDC.Store(oidcAuth)
+		}()
 	}
 
 	go srv.RunIdleLoop(ctx, server.DefaultIdleInterval)
@@ -1110,8 +1143,43 @@ func startBastion(ctx context.Context, cfg config.Config, manager *k8s.Manager, 
 	return sshBastion, nil
 }
 
+func oidcConfigured(cfg config.Config) bool {
+	return cfg.OIDCIssuer != "" || cfg.OIDCClientID != ""
+}
+
+func waitOIDC(ctx context.Context, cfg config.Config, onError func(error)) (*auth.OIDC, error) {
+	backoff := 2 * time.Second
+	for {
+		oidcAuth, err := newOIDC(ctx, cfg)
+		if err == nil {
+			return oidcAuth, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if onError != nil {
+			onError(err)
+		}
+		log.Printf("oidc: discovery failed: %v (retrying in %s)", err, backoff)
+
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+		if backoff < 30*time.Second {
+			backoff *= 2
+			if backoff > 30*time.Second {
+				backoff = 30 * time.Second
+			}
+		}
+	}
+}
+
 func newOIDC(ctx context.Context, cfg config.Config) (*auth.OIDC, error) {
-	if cfg.OIDCIssuer == "" && cfg.OIDCClientID == "" {
+	if !oidcConfigured(cfg) {
 		return nil, nil
 	}
 
