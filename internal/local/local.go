@@ -96,15 +96,15 @@ func (l *Local) AuthorizedKeys() []string {
 	return keys
 }
 
-func (l *Local) WriteSSHConfig(name string, port int) error {
+func (l *Local) WriteSSHConfig(name string, port int, user string) error {
 	path, err := sshConfigPath()
 	if err != nil {
 		return err
 	}
-	return writeConfig(path, name, port, l.KeyPath)
+	return writeConfig(path, name, port, l.KeyPath, user)
 }
 
-func (l *Local) WriteWindowsSSHConfig(name string, port int) error {
+func (l *Local) WriteWindowsSSHConfig(name string, port int, user string) error {
 	if !l.Windows() {
 		return nil
 	}
@@ -126,7 +126,7 @@ func (l *Local) WriteWindowsSSHConfig(name string, port int) error {
 	}
 	_ = restrictWindowsKey(l.WindowsKeyPath)
 
-	return writeConfig(l.WindowsConfig, name, port, l.WindowsKeyPath)
+	return writeConfig(l.WindowsConfig, name, port, l.WindowsKeyPath, user)
 }
 
 func (l *Local) RemoveSSHConfig(name string) error {
@@ -340,7 +340,7 @@ func sshConfigPath() (string, error) {
 	return filepath.Join(home, ".ssh", "config"), nil
 }
 
-func writeConfig(path, name string, port int, keyPath string) error {
+func writeConfig(path, name string, port int, keyPath, user string) error {
 	body, err := os.ReadFile(path) // #nosec G304 -- Path is the local SSH config.
 	if err != nil && !os.IsNotExist(err) {
 		return err
@@ -350,7 +350,7 @@ func writeConfig(path, name string, port int, keyPath string) error {
 	if content != "" {
 		content += "\n\n"
 	}
-	content += block(name, port, keyPath)
+	content += block(name, port, keyPath, user)
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -369,18 +369,21 @@ func removeFromConfig(path, name string) error {
 	return os.WriteFile(path, []byte(removeBlock(string(body), name)), 0o600)
 }
 
-func block(name string, port int, keyPath string) string {
+func block(name string, port int, keyPath, user string) string {
+	if strings.TrimSpace(user) == "" {
+		user = "dev"
+	}
 	return fmt.Sprintf(`# >>> poddy:%s
 Host %s
     HostName 127.0.0.1
     Port %d
-    User dev
+    User %s
     IdentityFile "%s"
     IdentitiesOnly yes
     StrictHostKeyChecking accept-new
     LogLevel ERROR
 # <<< poddy:%s
-`, name, Alias(name), port, keyPath, name)
+`, name, Alias(name), port, user, keyPath, name)
 }
 
 func removeBlock(content, name string) string {

@@ -22,13 +22,13 @@ import (
 const (
 	desktopTicketTTL      = 12 * time.Hour
 	desktopExtensionID    = "slimaineb.poddy-remote"
-	desktopRemoteUser     = "dev"
 	desktopTicketAudience = "poddy-vscode-desktop"
 )
 
 type desktopClaims struct {
 	Owner     string `json:"owner"`
 	Workspace string `json:"workspace"`
+	User      string `json:"user,omitempty"`
 	Audience  string `json:"aud"`
 	Expires   int64  `json:"exp"`
 }
@@ -79,6 +79,7 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 	admin := s.isAdmin(id, cfg)
 	workspacePhase := ""
 	workspacePath := ""
+	workspaceUser := ""
 	templateName := ""
 	templateVersion := ""
 	templateActiveVersion := ""
@@ -95,6 +96,9 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 		owner = info.Owner
 		workspacePhase = info.Phase
 		workspacePath = info.WorkspacePath
+		if strings.TrimSpace(info.WorkspaceUser) != "" {
+			workspaceUser = info.WorkspaceUser
+		}
 		templateName = info.Template
 		templateVersion = info.TemplateVersion
 		templateActiveVersion = info.TemplateActiveVersion
@@ -127,11 +131,17 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 		if workspace, err := s.Workspaces.GetWorkspace(r.Context(), name); err == nil {
 			workspacePhase = workspace.Phase
 			workspacePath = workspace.WorkspacePath
+			if strings.TrimSpace(workspace.WorkspaceUser) != "" {
+				workspaceUser = workspace.WorkspaceUser
+			}
 			templateName = workspace.Template
 			templateVersion = workspace.TemplateVersion
 			templateActiveVersion = workspace.TemplateActiveVersion
 			templateUpdateAvailable = workspace.TemplateUpdateAvailable
 		}
+	}
+	if strings.TrimSpace(workspaceUser) == "" {
+		workspaceUser = s.workspaceUser(r.Context(), name)
 	}
 	s.syncOwnerSSHKeys(r.Context(), owner)
 	s.syncWorkspaceSSHKeys(r.Context(), name)
@@ -144,6 +154,7 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 	ticket, err := s.signDesktopTicket(desktopClaims{
 		Owner:     owner,
 		Workspace: name,
+		User:      workspaceUser,
 		Audience:  desktopTicketAudience,
 		Expires:   time.Now().Add(desktopTicketTTL).Unix(),
 	})
@@ -183,7 +194,7 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 		TemplateVersion:         templateVersion,
 		TemplateActiveVersion:   templateActiveVersion,
 		TemplateUpdateAvailable: templateUpdateAvailable,
-		User:                    desktopRemoteUser,
+		User:                    workspaceUser,
 		SSHHost:                 sshHost,
 		SSHPort:                 sshPort,
 		Ticket:                  ticket,
@@ -274,7 +285,11 @@ func (s *Server) desktopEnroll(w http.ResponseWriter, r *http.Request) {
 			if ttl <= 0 {
 				ttl = desktopTicketTTL
 			}
-			cert, signErr := s.SSHCA.Sign(pub, "dev", claims.Owner, claims.Workspace, false, ttl)
+			principal := strings.TrimSpace(claims.User)
+			if principal == "" {
+				principal = s.workspaceUser(r.Context(), claims.Workspace)
+			}
+			cert, signErr := s.SSHCA.Sign(pub, principal, claims.Owner, claims.Workspace, false, ttl)
 			log.Printf("desktop enroll debug sign workspace=%s err=%v cert=%v", claims.Workspace, signErr, cert != nil)
 			if signErr == nil {
 				resp["certificate"] = string(ssh.MarshalAuthorizedKey(cert))

@@ -30,11 +30,11 @@ func (m *Manager) externalAuthFor(templateName, version string) []templates.Exte
 	return tmpl.ExternalAuth
 }
 
-func (m *Manager) applyWorkspaceRuntime(ctx context.Context, pod *corev1.Pod, owner, templateName, name, portalURL string, requirements []templates.ExternalAuth) error {
+func (m *Manager) applyWorkspaceRuntime(ctx context.Context, pod *corev1.Pod, owner, templateName, name, portalURL, workspaceUser string, requirements []templates.ExternalAuth) error {
 	if err := m.applyEnvironment(ctx, pod, owner, templateName, name); err != nil {
 		return err
 	}
-	if err := m.applySSHKeys(ctx, pod, name, owner); err != nil {
+	if err := m.applySSHKeys(ctx, pod, name, owner, workspaceUser); err != nil {
 		return fmt.Errorf("SSH keys: %w", err)
 	}
 	if err := m.applyExternalAuth(ctx, pod, owner, name, portalURL, requirements); err != nil {

@@ -14,20 +14,26 @@ import (
 	"text/template"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	"poddy/internal/links"
 	"sigs.k8s.io/yaml"
 )
 
 const (
-	WorkspacePath = "/home/dev"
-	SSHCommand    = "/usr/local/bin/poddy-ssh-start"
+	WorkspacePath         = "/home/dev"
+	DefaultWorkspaceUser  = "dev"
+	DefaultWorkspaceUID   = int64(1000)
+	DefaultWorkspaceGID   = int64(1000)
+	DefaultWorkspaceFSGID = int64(1000)
+	SSHCommand            = "/usr/local/bin/poddy-ssh-start"
 )
 
 var (
 	parameterName       = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]*$`)
 	envName             = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	workspacePathFormat = regexp.MustCompile(`^/(?:[A-Za-z0-9._@+-]+)(?:/[A-Za-z0-9._@+-]+)*$`)
+	workspaceUserFormat = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 )
 
 type ParameterOption struct {
@@ -54,28 +60,45 @@ type ExternalAuth struct {
 }
 
 type Template struct {
-	Name            string         `json:"name" yaml:"name"`
-	DisplayName     string         `json:"displayName" yaml:"displayName"`
-	Description     string         `json:"description" yaml:"description"`
-	Image           string         `json:"image" yaml:"image"`
-	Version         string         `json:"version" yaml:"version"`
-	WorkspacePath   string         `json:"workspacePath,omitempty" yaml:"workspacePath,omitempty"`
-	AllowPrivileged bool           `json:"allowPrivileged,omitempty" yaml:"allowPrivileged,omitempty"`
-	Parameters      []Parameter    `json:"parameters" yaml:"parameters"`
-	Links           []links.Link   `json:"links,omitempty" yaml:"links,omitempty"`
-	ExternalAuth    []ExternalAuth `json:"externalAuth,omitempty" yaml:"externalAuth,omitempty"`
-	Pod             string         `json:"-" yaml:"-"`
+	Name               string            `json:"name" yaml:"name"`
+	DisplayName        string            `json:"displayName" yaml:"displayName"`
+	Description        string            `json:"description" yaml:"description"`
+	Image              string            `json:"image" yaml:"image"`
+	Version            string            `json:"version" yaml:"version"`
+	WorkspacePath      string            `json:"workspacePath,omitempty" yaml:"workspacePath,omitempty"`
+	HomePath           string            `json:"homePath,omitempty" yaml:"homePath,omitempty"`
+	WorkspaceUser      string            `json:"workspaceUser,omitempty" yaml:"workspaceUser,omitempty"`
+	WorkspaceUID       *int64            `json:"workspaceUID,omitempty" yaml:"workspaceUID,omitempty"`
+	WorkspaceGID       *int64            `json:"workspaceGID,omitempty" yaml:"workspaceGID,omitempty"`
+	FSGroup            *int64            `json:"fsGroup,omitempty" yaml:"fsGroup,omitempty"`
+	SupplementalGroups []int64           `json:"supplementalGroups,omitempty" yaml:"supplementalGroups,omitempty"`
+	Labels             map[string]string `json:"labels,omitempty" yaml:"labels,omitempty"`
+	AllowedSecrets     []string          `json:"allowedSecrets,omitempty" yaml:"allowedSecrets,omitempty"`
+	AllowPrivileged    bool              `json:"allowPrivileged,omitempty" yaml:"allowPrivileged,omitempty"`
+	Parameters         []Parameter       `json:"parameters" yaml:"parameters"`
+	Links              []links.Link      `json:"links,omitempty" yaml:"links,omitempty"`
+	ExternalAuth       []ExternalAuth    `json:"externalAuth,omitempty" yaml:"externalAuth,omitempty"`
+	Pod                string            `json:"-" yaml:"-"`
 }
 
 type Info struct {
-	Name         string         `json:"name"`
-	DisplayName  string         `json:"displayName"`
-	Description  string         `json:"description"`
-	Image        string         `json:"image"`
-	Version      string         `json:"version"`
-	Parameters   []Parameter    `json:"parameters"`
-	Links        []links.Link   `json:"links,omitempty"`
-	ExternalAuth []ExternalAuth `json:"externalAuth,omitempty"`
+	Name               string            `json:"name"`
+	DisplayName        string            `json:"displayName"`
+	Description        string            `json:"description"`
+	Image              string            `json:"image"`
+	Version            string            `json:"version"`
+	Parameters         []Parameter       `json:"parameters"`
+	Links              []links.Link      `json:"links,omitempty"`
+	ExternalAuth       []ExternalAuth    `json:"externalAuth,omitempty"`
+	WorkspacePath      string            `json:"workspacePath,omitempty"`
+	HomePath           string            `json:"homePath,omitempty"`
+	WorkspaceUser      string            `json:"workspaceUser,omitempty"`
+	WorkspaceUID       *int64            `json:"workspaceUID,omitempty"`
+	WorkspaceGID       *int64            `json:"workspaceGID,omitempty"`
+	FSGroup            *int64            `json:"fsGroup,omitempty"`
+	SupplementalGroups []int64           `json:"supplementalGroups,omitempty"`
+	Labels             map[string]string `json:"labels,omitempty"`
+	AllowedSecrets     []string          `json:"allowedSecrets,omitempty"`
 }
 
 type Catalog struct {
@@ -102,21 +125,38 @@ type Source struct {
 }
 
 type Data struct {
-	Name            string
-	Namespace       string
-	PodName         string
-	PVCName         string
-	Image           string
-	Parameters      map[string]string
-	Storage         string
-	AuthorizedKeys  string
-	SSHCommand      string
-	WorkspacePath   string
-	AllowPrivileged bool
+	Name               string
+	Namespace          string
+	PodName            string
+	PVCName            string
+	Image              string
+	Owner              string
+	Username           string
+	Email              string
+	Region             string
+	Labels             map[string]string
+	Parameters         map[string]string
+	Storage            string
+	AuthorizedKeys     string
+	SSHCommand         string
+	WorkspacePath      string
+	HomePath           string
+	WorkspaceUser      string
+	WorkspaceUID       int64
+	WorkspaceGID       int64
+	FSGroup            int64
+	SupplementalGroups []int64
+	WorkspaceGroups    string
+	AllowedSecrets     []string
+	AllowPrivileged    bool
 }
 
 func (d Data) Param(name string) string {
 	return d.Parameters[name]
+}
+
+func quoteValue(value any) string {
+	return strconv.Quote(fmt.Sprint(value))
 }
 
 func Load(dir string) (*Catalog, error) {
@@ -405,8 +445,59 @@ func (t *Template) validate() error {
 	if err := links.Validate(t.Links); err != nil {
 		return err
 	}
-	if err := validateWorkspacePathTemplate(t.WorkspacePath); err != nil {
+	if err := validateWorkspacePathTemplate(t.effectiveWorkspacePath()); err != nil {
 		return err
+	}
+	if strings.TrimSpace(t.WorkspacePath) != "" && strings.TrimSpace(t.HomePath) != "" && strings.TrimSpace(t.WorkspacePath) != strings.TrimSpace(t.HomePath) {
+		return fmt.Errorf("workspacePath and homePath must match when both are set")
+	}
+	if user := strings.TrimSpace(t.WorkspaceUser); user != "" {
+		if user == "root" {
+			return fmt.Errorf("workspaceUser must not be root")
+		}
+		if !workspaceUserFormat.MatchString(user) {
+			return fmt.Errorf("invalid workspaceUser %q", user)
+		}
+	}
+	for name, value := range map[string]*int64{"workspaceUID": t.WorkspaceUID, "workspaceGID": t.WorkspaceGID} {
+		if value != nil && *value <= 0 {
+			return fmt.Errorf("%s must be greater than zero", name)
+		}
+	}
+	if t.FSGroup != nil && *t.FSGroup < 0 {
+		return fmt.Errorf("fsGroup must not be negative")
+	}
+	for _, group := range t.SupplementalGroups {
+		if group < 0 {
+			return fmt.Errorf("supplementalGroups must not contain negative values")
+		}
+	}
+
+	seenSecrets := map[string]bool{}
+	for _, name := range t.AllowedSecrets {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return fmt.Errorf("allowedSecrets must not contain empty names")
+		}
+		if errs := validation.IsDNS1123Subdomain(name); len(errs) > 0 {
+			return fmt.Errorf("invalid allowed secret %q: %s", name, errs[0])
+		}
+		if seenSecrets[name] {
+			return fmt.Errorf("duplicate allowed secret %q", name)
+		}
+		seenSecrets[name] = true
+	}
+
+	for key, value := range t.Labels {
+		if strings.HasPrefix(key, "poddy.io/") || strings.HasPrefix(key, "app.kubernetes.io/") {
+			return fmt.Errorf("label %q is reserved", key)
+		}
+		if errs := validation.IsQualifiedName(key); len(errs) > 0 {
+			return fmt.Errorf("invalid label %q: %s", key, errs[0])
+		}
+		if errs := validation.IsValidLabelValue(value); len(errs) > 0 {
+			return fmt.Errorf("invalid label %q: %s", key, errs[0])
+		}
 	}
 
 	seenAuth := map[string]bool{}
@@ -506,14 +597,23 @@ func (c *Catalog) List() []Info {
 	for _, name := range names {
 		t := c.templates[name]
 		out = append(out, Info{
-			Name:         t.Name,
-			DisplayName:  t.DisplayName,
-			Description:  t.Description,
-			Image:        RewriteImageRegistryWithMap(t.Image, c.imageRegistry, c.imageRegistryMap),
-			Version:      t.Version,
-			Parameters:   t.Parameters,
-			Links:        t.Links,
-			ExternalAuth: t.ExternalAuth,
+			Name:               t.Name,
+			DisplayName:        t.DisplayName,
+			Description:        t.Description,
+			Image:              RewriteImageRegistryWithMap(t.Image, c.imageRegistry, c.imageRegistryMap),
+			Version:            t.Version,
+			Parameters:         t.Parameters,
+			Links:              t.Links,
+			ExternalAuth:       t.ExternalAuth,
+			WorkspacePath:      t.WorkspacePath,
+			HomePath:           t.HomePath,
+			WorkspaceUser:      t.WorkspaceUser,
+			WorkspaceUID:       t.WorkspaceUID,
+			WorkspaceGID:       t.WorkspaceGID,
+			FSGroup:            t.FSGroup,
+			SupplementalGroups: t.SupplementalGroups,
+			Labels:             t.Labels,
+			AllowedSecrets:     t.AllowedSecrets,
 		})
 	}
 	return out
@@ -529,11 +629,25 @@ func (c *Catalog) Get(name string) (*Template, error) {
 	return t, nil
 }
 
-func (t *Template) ResolveWorkspacePath(params map[string]string) (string, error) {
-	raw := strings.TrimSpace(t.WorkspacePath)
-	if raw == "" {
-		raw = WorkspacePath
+func (t *Template) effectiveWorkspacePath() string {
+	if raw := strings.TrimSpace(t.WorkspacePath); raw != "" {
+		return raw
 	}
+	if raw := strings.TrimSpace(t.HomePath); raw != "" {
+		return raw
+	}
+	return WorkspacePath
+}
+
+func (t *Template) ResolveWorkspacePath(params map[string]string) (string, error) {
+	return t.ResolveWorkspacePathData(params, Data{})
+}
+
+// ResolveWorkspacePathData renders workspacePath with both parameters and
+// identity fields such as Owner, Username, Email and Region. It lets a template
+// place a workspace under a per-user home without coupling Poddy to one
+// identity provider.
+func (t *Template) ResolveWorkspacePathData(params map[string]string, data Data) (string, error) {
 	resolved := make(map[string]string, len(t.Parameters)+len(params))
 	for _, parameter := range t.Parameters {
 		resolved[parameter.Name] = parameter.Default
@@ -541,15 +655,63 @@ func (t *Template) ResolveWorkspacePath(params map[string]string) (string, error
 	for name, value := range params {
 		resolved[name] = value
 	}
-	tmpl, err := workspacePathTemplate(raw)
+	data.Parameters = resolved
+	data = t.PrepareData(data)
+	tmpl, err := workspacePathTemplate(t.effectiveWorkspacePath())
 	if err != nil {
 		return "", err
 	}
 	var buf bytes.Buffer
-	if err := tmpl.Execute(&buf, Data{Parameters: resolved}); err != nil {
+	if err := tmpl.Execute(&buf, data); err != nil {
 		return "", fmt.Errorf("render workspacePath: %w", err)
 	}
 	return normalizeWorkspacePath(buf.String())
+}
+
+// PrepareData fills the generic workspace identity defaults used by templates.
+func (t *Template) PrepareData(data Data) Data {
+	if strings.TrimSpace(data.WorkspaceUser) == "" {
+		data.WorkspaceUser = strings.TrimSpace(t.WorkspaceUser)
+	}
+	if strings.TrimSpace(data.WorkspaceUser) == "" {
+		data.WorkspaceUser = DefaultWorkspaceUser
+	}
+	if data.WorkspaceUID == 0 {
+		if t.WorkspaceUID != nil {
+			data.WorkspaceUID = *t.WorkspaceUID
+		} else {
+			data.WorkspaceUID = DefaultWorkspaceUID
+		}
+	}
+	if data.WorkspaceGID == 0 {
+		if t.WorkspaceGID != nil {
+			data.WorkspaceGID = *t.WorkspaceGID
+		} else {
+			data.WorkspaceGID = DefaultWorkspaceGID
+		}
+	}
+	if data.FSGroup == 0 {
+		if t.FSGroup != nil {
+			data.FSGroup = *t.FSGroup
+		} else {
+			data.FSGroup = DefaultWorkspaceFSGID
+		}
+	}
+	if data.SupplementalGroups == nil {
+		data.SupplementalGroups = append([]int64(nil), t.SupplementalGroups...)
+	}
+	groups := make([]string, 0, len(data.SupplementalGroups))
+	for _, group := range data.SupplementalGroups {
+		groups = append(groups, strconv.FormatInt(group, 10))
+	}
+	data.WorkspaceGroups = strings.Join(groups, ",")
+	if data.AllowedSecrets == nil {
+		data.AllowedSecrets = t.AllowedSecrets
+	}
+	if data.HomePath == "" {
+		data.HomePath = data.WorkspacePath
+	}
+	return data
 }
 
 func validateWorkspacePathTemplate(raw string) error {
@@ -610,12 +772,16 @@ func (t *Template) Render(data Data) (*corev1.Pod, error) {
 	if data.Image == "" {
 		data.Image = t.Image
 	}
+	data = t.PrepareData(data)
 	if data.WorkspacePath == "" {
-		workspacePath, err := t.ResolveWorkspacePath(data.Parameters)
+		workspacePath, err := t.ResolveWorkspacePathData(data.Parameters, data)
 		if err != nil {
 			return nil, err
 		}
 		data.WorkspacePath = workspacePath
+	}
+	if data.HomePath == "" {
+		data.HomePath = data.WorkspacePath
 	}
 	if t.AllowPrivileged {
 		data.AllowPrivileged = true
@@ -626,7 +792,7 @@ func (t *Template) Render(data Data) (*corev1.Pod, error) {
 	if data.SSHCommand == "" {
 		data.SSHCommand = SSHCommand
 	}
-	funcs := template.FuncMap{"quote": strconv.Quote}
+	funcs := template.FuncMap{"quote": quoteValue}
 	tmpl, err := template.New("pod").Funcs(funcs).Parse(t.Pod)
 	if err != nil {
 		return nil, fmt.Errorf("parse pod template: %w", err)

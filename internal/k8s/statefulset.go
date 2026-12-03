@@ -28,6 +28,7 @@ const (
 	annotationStorage           = "poddy.io/storage"
 	annotationStorageClass      = "poddy.io/storage-class"
 	annotationWorkspacePath     = "poddy.io/workspace-path"
+	annotationWorkspaceUser     = "poddy.io/workspace-user"
 	annotationPortalURL         = "poddy.io/portal-url"
 )
 
@@ -182,12 +183,16 @@ func stateFromStatefulSet(sts *appsv1.StatefulSet) WorkspaceState {
 		TemplateVersion:    pod.Annotations[annotationTemplateVersion],
 		IdleTimeoutMinutes: idleTimeoutFromAnnotations(pod.Annotations),
 		Owner:              Owner(pod),
+		OwnerUsername:      pod.Annotations[annotationOwnerUsername],
+		OwnerEmail:         pod.Annotations[annotationOwnerEmail],
+		Region:             pod.Annotations[annotationRegion],
 		Image:              containerImage(pod, ContainerName),
 		CreatedAt:          sts.CreationTimestamp.Time,
 		Persistent:         hasPVC(pod),
 		Storage:            pod.Annotations[annotationStorage],
 		StorageClass:       pod.Annotations[annotationStorageClass],
 		WorkspacePath:      workspacePathFromPod(pod),
+		WorkspaceUser:      workspaceUserFromPod(pod),
 		Parameters:         parametersFromAnnotations(pod.Annotations),
 		Apps:               appsFromAnnotations(pod.Annotations),
 		Schedule:           scheduleFromPod(pod),

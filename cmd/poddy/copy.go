@@ -29,6 +29,7 @@ type copySSHTarget struct {
 	Host          string
 	Port          string
 	WorkspacePath string
+	WorkspaceUser string
 }
 
 func runCLICP(args []string, stdout, stderr io.Writer) int {
@@ -172,7 +173,7 @@ func resolveCopyTargets(settings cliSettings, keyFlag string, workspaces []strin
 	if err != nil {
 		return nil, func() {}, err
 	}
-	homes := cliWorkspaceHomes(settings)
+	info := cliWorkspaceInfo(settings)
 	targets := make(map[string]copySSHTarget, len(workspaces))
 	for _, workspace := range workspaces {
 		keyPath := keys[workspace]
@@ -185,29 +186,33 @@ func resolveCopyTargets(settings cliSettings, keyFlag string, workspaces []strin
 			cleanup()
 			return nil, func() {}, err
 		}
-		targets[workspace] = copySSHTarget{KeyPath: keyPath, Host: host, Port: port, WorkspacePath: homes[workspace]}
+		targets[workspace] = copySSHTarget{
+			KeyPath:       keyPath,
+			Host:          host,
+			Port:          port,
+			WorkspacePath: info[workspace].WorkspacePath,
+			WorkspaceUser: info[workspace].WorkspaceUser,
+		}
 	}
 	return targets, cleanup, nil
 }
 
-func cliWorkspaceHomes(settings cliSettings) map[string]string {
+func cliWorkspaceInfo(settings cliSettings) map[string]cliWorkspace {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	workspaces, err := cliRequest[[]cliWorkspace](ctx, settings, http.MethodGet, "/api/workspaces", nil)
 	if err != nil {
 		return nil
 	}
-	homes := make(map[string]string, len(workspaces))
+	info := make(map[string]cliWorkspace, len(workspaces))
 	for _, workspace := range workspaces {
-		if strings.TrimSpace(workspace.WorkspacePath) != "" {
-			homes[workspace.Name] = workspace.WorkspacePath
-		}
+		info[workspace.Name] = workspace
 	}
-	return homes
+	return info
 }
 
 func copySSHArgs(target copySSHTarget, workspace string, noCommand bool, forward string) []string {
-	return cliSSHArgs(target.Host, target.Port, target.KeyPath, workspace, noCommand, forward)
+	return cliSSHArgs(target.Host, target.Port, target.KeyPath, workspace, target.WorkspaceUser, noCommand, forward)
 }
 
 func copyKeyPaths(keyFlag string, workspaces []string) (map[string]string, func(), error) {

@@ -33,7 +33,7 @@ func (m *Manager) SyncSSHKeysForOwner(ctx context.Context, owner string) error {
 		return err
 	}
 	for _, workspace := range workspaces {
-		if err := m.ensureSSHKeysSecret(ctx, workspace.Name, workspace.Owner); err != nil {
+		if err := m.ensureSSHKeysSecret(ctx, workspace.Name, workspace.Owner, workspace.WorkspaceUser); err != nil {
 			return fmt.Errorf("workspace %s: %w", workspace.Name, err)
 		}
 	}
@@ -48,20 +48,20 @@ func (m *Manager) SyncSSHKeysForWorkspace(ctx context.Context, name string) erro
 	if err != nil {
 		return err
 	}
-	return m.ensureSSHKeysSecret(ctx, workspace.Name, workspace.Owner)
+	return m.ensureSSHKeysSecret(ctx, workspace.Name, workspace.Owner, workspace.WorkspaceUser)
 }
 
-func (m *Manager) applySSHKeys(ctx context.Context, pod *corev1.Pod, workspace, owner string) error {
-	if err := m.ensureSSHKeysSecret(ctx, workspace, owner); err != nil {
+func (m *Manager) applySSHKeys(ctx context.Context, pod *corev1.Pod, workspace, owner, workspaceUser string) error {
+	if err := m.ensureSSHKeysSecret(ctx, workspace, owner, workspaceUser); err != nil {
 		return err
 	}
 	m.mountSSHKeys(pod, workspace)
 	return nil
 }
 
-func (m *Manager) ensureSSHKeysSecret(ctx context.Context, workspace, owner string) error {
+func (m *Manager) ensureSSHKeysSecret(ctx context.Context, workspace, owner, workspaceUser string) error {
 	name := sshKeysSecretName(workspace)
-	keys := m.authorizedKeysFor(owner)
+	keys := m.authorizedKeysFor(owner, workspaceUser)
 	data := []byte(strings.Join(keys, "\n"))
 	if len(data) > 0 {
 		data = append(data, '\n')

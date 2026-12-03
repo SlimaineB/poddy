@@ -11,7 +11,6 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"poddy/internal/region"
-	"poddy/internal/sshca"
 	"poddy/internal/sshkeys"
 )
 
@@ -96,7 +95,8 @@ func (s *Server) issueSSHCertificate(w http.ResponseWriter, r *http.Request) {
 	if ttl <= 0 {
 		ttl = 15 * time.Minute
 	}
-	cert, err := s.SSHCA.Sign(public, sshca.WorkspacePrincipal, owner, workspace, s.isAdmin(id, cfg), ttl)
+	principal := s.workspaceUser(r.Context(), workspace)
+	cert, err := s.SSHCA.Sign(public, principal, owner, workspace, s.isAdmin(id, cfg), ttl)
 	if err != nil {
 		log.Printf("ssh certificate: sign for %s: %v", strings.ReplaceAll(strings.ReplaceAll(owner, "\n", " "), "\r", " "), strings.ReplaceAll(strings.ReplaceAll(err.Error(), "\n", " "), "\r", " "))
 		http.Error(w, "cannot issue SSH certificate", http.StatusInternalServerError)
@@ -108,7 +108,7 @@ func (s *Server) issueSSHCertificate(w http.ResponseWriter, r *http.Request) {
 	setAuditDetail(r, "expiresAt", time.Unix(unixSeconds(cert.ValidBefore), 0).UTC().Format(time.RFC3339))
 	writeJSON(w, http.StatusOK, sshCertificateResponse{
 		Certificate: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(cert))),
-		Principal:   sshca.WorkspacePrincipal,
+		Principal:   principal,
 		Owner:       owner,
 		Workspace:   workspace,
 		ExpiresAt:   time.Unix(unixSeconds(cert.ValidBefore), 0).UTC().Format(time.RFC3339),

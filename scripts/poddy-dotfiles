@@ -6,6 +6,8 @@ url=${PODDY_DOTFILES_URL:-}
 branch=${PODDY_DOTFILES_BRANCH:-main}
 [ -n "$branch" ] || branch=main
 home=${PODDY_WORKSPACE_PATH:-/home/dev}
+workspace_user=${PODDY_WORKSPACE_USER:-dev}
+workspace_gid=${PODDY_WORKSPACE_GID:-1000}
 log=/tmp/poddy-dotfiles.log
 
 tmp=$(mktemp -d /tmp/poddy-dotfiles.XXXXXX)
@@ -34,7 +36,7 @@ for source in "$repo"/* "$repo"/.[!.]* "$repo"/..?*; do
     fi
     cp -a "$source" "$target"
   fi
-  chown -R dev:dev "$target" 2>/dev/null || true
+  chown -R "$workspace_user:$workspace_gid" "$target" 2>/dev/null || true
 done
 
 echo "poddy-dotfiles: applied $url ($branch)"

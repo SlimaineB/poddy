@@ -3,7 +3,10 @@ kind: Pod
 spec:
   automountServiceAccountToken: false
   securityContext:
-    fsGroup: 1000
+    fsGroup: {{ .FSGroup }}
+    {{- if .SupplementalGroups }}
+    supplementalGroups: [{{ .WorkspaceGroups }}]
+    {{- end }}
   containers:
     - name: workspace
       image: {{ .Image | quote }}
@@ -16,6 +19,16 @@ spec:
           value: {{ .WorkspacePath | quote }}
         - name: PODDY_WORKSPACE_PATH
           value: {{ .WorkspacePath | quote }}
+        - name: PODDY_WORKSPACE_USER
+          value: {{ .WorkspaceUser | quote }}
+        - name: PODDY_WORKSPACE_UID
+          value: {{ .WorkspaceUID | quote }}
+        - name: PODDY_WORKSPACE_GID
+          value: {{ .WorkspaceGID | quote }}
+        - name: PODDY_WORKSPACE_GROUPS
+          value: {{ .WorkspaceGroups | quote }}
+        - name: USER
+          value: {{ .WorkspaceUser | quote }}
       workingDir: {{ .WorkspacePath | quote }}
       ports:
         - name: ssh
@@ -47,8 +60,8 @@ spec:
         - name: HOME
           value: {{ .WorkspacePath | quote }}
       securityContext:
-        runAsUser: 1000
-        runAsGroup: 1000
+        runAsUser: {{ .WorkspaceUID }}
+        runAsGroup: {{ .WorkspaceGID }}
         runAsNonRoot: true
       resources:
         requests:
@@ -91,8 +104,8 @@ spec:
         - name: jupyter
           containerPort: 8888
       securityContext:
-        runAsUser: 1000
-        runAsGroup: 1000
+        runAsUser: {{ .WorkspaceUID }}
+        runAsGroup: {{ .WorkspaceGID }}
         runAsNonRoot: true
       resources:
         requests:

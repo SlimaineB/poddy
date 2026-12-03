@@ -35,17 +35,27 @@ the same protection as other cluster configuration.
   who can use a template, not its content.
 - A per-team GitOps repository that renders templates needs deploy credentials:
   protect it like any other path to cluster-admin.
-- Poddy rejects host networking/PID/IPC, hostPath and projected volumes,
-  service account tokens, host ports, sysctls, and unconfined seccomp profiles.
-  Secret volumes are allowed, but reading Secrets through `env`/`envFrom` is
-  still rejected.
+- Poddy rejects host networking/PID/IPC, host ports, sysctls, and unconfined
+  seccomp profiles.
+- A template may set `serviceAccountName` and
+  `automountServiceAccountToken: true` in `pod.yaml`. This is how a workspace
+  can use IRSA, EKS Pod Identity, GKE Workload Identity, or Azure Workload
+  Identity. The service account must exist in the workspace namespace; the pod
+  cannot be moved to another namespace.
+- Volume sources are not restricted: templates can use `hostPath`, `projected`,
+  `nfs`, `csi`, `ephemeral`, and any other volume type Kubernetes accepts. Mount
+  paths are also template-defined. Restrict template ConfigMap write access
+  accordingly.
+- Reading Secrets through `env`/`envFrom` is still rejected. Set
+  `allowedSecrets` in `template.yaml` to restrict Secret volumes to named
+  Secrets; an empty list denies all Secret volumes. Omitting the field allows
+  any Secret volume.
 - Privileged workspace containers and added capabilities are rejected unless
   the template explicitly sets `allowPrivileged: true`. This is a trusted
-  operator escape hatch; it does not allow host namespaces or hostPath volumes.
+  operator escape hatch; it does not allow host namespaces.
 - PVC volumes may use the workspace's own claim (`poddy-<name>`) or a custom
   claim whose name does not start with `poddy-`. This prevents a workspace from
   mounting another workspace's claim, including for ephemeral workspaces.
-- Other volumes are limited to `emptyDir`, `configMap`, `secret`, and PVCs.
 - These checks are defense in depth, not a replacement for Kubernetes RBAC,
   NetworkPolicy, or admission policies.
 
@@ -57,7 +67,16 @@ displayName: Node.js          # optional; defaults to name
 description: Node workspace   # optional
 image: ghcr.io/org/poddy-workspace-node:latest  # required
 version: "1.2.0"              # optional; ConfigMap label overrides it
-workspacePath: /home/dev      # optional; rendered with resolved parameters
+workspacePath: /home/dev      # optional; rendered with parameters and identity
+homePath: /home/dev           # optional alias; must match workspacePath if both set
+workspaceUser: dev            # optional Linux/SSH user (default dev)
+workspaceUID: 1000            # optional UID owned by the workspace user
+workspaceGID: 1000            # optional primary GID
+fsGroup: 1000                 # optional pod fsGroup
+supplementalGroups: []        # optional numeric supplemental GIDs
+labels:                       # optional extra pod/workspace labels
+  example.com/team: platform
+allowedSecrets: [workspace-secret]  # optional; restrict mounted Secret names
 allowPrivileged: false        # optional; trusted templates only
 parameters:                   # optional list
   - name: cpu
@@ -141,17 +160,30 @@ externalAuth:                 # optional; connect external OAuth2 accounts
 
 All parameter values are strings. The portal passes them to the pod template as `.Parameters.<name>`. If a parameter has `required: true` and the user doesn't provide a value, creation fails.
 
-`workspacePath` is optional and defaults to `/home/dev`. It is rendered as a Go template with the resolved parameters, so a template can derive the home directory from LDAP or another parameter:
+`workspacePath` is optional and defaults to `/home/dev`. `homePath` is an alias for template authors that prefer that name; when both are set they must be identical. The path is rendered as a Go template with resolved parameters and the owner identity, so a template can derive a per-user home without a Poddy-specific identity provider:
 
 ```yaml
-workspacePath: "/home/{{ .Parameters.LDAP_USER }}"
+workspacePath: "/home/{{ .Username }}"
+workspaceUser: alice          # static; must match the SSH login principal
 parameters:
   - name: LDAP_USER
     description: LDAP username
     required: true
+# Example with a parameter instead of identity:
+# workspacePath: "/home/{{ .Parameters.LDAP_USER }}"
 ```
 
-The result must be a clean absolute path without spaces or `..` components. It is exposed to `pod.yaml` as `.WorkspacePath` and is used by the defaults, sidecars, SSH/IDE links, and the desktop extension.
+The result must be a clean absolute path without spaces or `..` components. It is exposed to `pod.yaml` as `.WorkspacePath` and `.HomePath`, and is used by the defaults, sidecars, SSH/IDE links, and the desktop extension.
+
+`workspaceUser`, `workspaceUID`, `workspaceGID`, `fsGroup`, and
+`supplementalGroups` are optional. They default to `dev`, `1000`, `1000`,
+`1000`, and no extra groups. The portal passes them to `poddy-ssh-start`, which
+creates or updates the Linux user at container start, updates its home and login
+shell, and allows it in `sshd`. `workspaceUser` is intentionally static (not a
+Go template) so the SSH certificate principal is known before rendering. It
+must be a lowercase Linux user name other than `root`; the UID and GID must be
+positive. `Labels` are merged into the workspace pod and API response; keys under
+`poddy.io/` and `app.kubernetes.io/` are reserved.
 
 `allowPrivileged` defaults to `false`. Setting it to `true` allows `privileged: true`, added capabilities, `procMount`, and unconfined container seccomp profiles in that template. Only trusted operators should write such templates. A trusted template can add `SYS_RESOURCE` so `poddy-ssh-start` lowers `sshd` and the agent to OOM score -1000; without it, SSH sessions are raised to 1000 instead.
 
@@ -180,6 +212,23 @@ externalAuth:
 
 See [external-auth.md](external-auth.md) for provider configuration, Helm values, API endpoints, and troubleshooting.
 
+## Service accounts and cloud identity
+
+`pod.yaml` may select a service account from the workspace namespace and opt in
+to its token. This keeps identity integration provider-neutral: IRSA, EKS Pod
+Identity, GKE Workload Identity, and Azure Workload Identity all use the same
+Kubernetes fields.
+
+```yaml
+serviceAccountName: "{{ .Parameters.serviceAccount }}"
+automountServiceAccountToken: true
+```
+
+Define `serviceAccount` as a normal template parameter when each workspace
+should choose its own account. The service account and its cloud-role binding
+must already exist in the workspace namespace. Poddy does not create or modify
+service accounts, and it does not allow the pod namespace to be overridden.
+
 ## pod.yaml contract
 
 `pod.yaml` is a Go `text/template` rendered into a partial `corev1.Pod`. Poddy then merges that partial pod over an internal default pod. The template is therefore a customization overlay, not a full pod definition.
@@ -198,12 +247,25 @@ The portal calls `template.Render(Data)` where `Data` contains:
 | `.AuthorizedKeys` | string | Newline-separated SSH public keys for the workspace owner plus admin keys (never the full global key set) |
 | `.SSHCommand` | string | `/usr/local/bin/poddy-ssh-start` |
 | `.WorkspacePath` | string | Resolved `workspacePath` (default `/home/dev`) |
+| `.HomePath` | string | Alias for `.WorkspacePath` |
+| `.WorkspaceUser` | string | Effective Linux/SSH user (default `dev`) |
+| `.WorkspaceUID` | int64 | Effective UID (default `1000`) |
+| `.WorkspaceGID` | int64 | Effective primary GID (default `1000`) |
+| `.FSGroup` | int64 | Effective pod `fsGroup` (default `1000`) |
+| `.SupplementalGroups` | []int64 | Numeric supplemental groups |
+| `.WorkspaceGroups` | string | Comma-separated supplemental groups for env use |
+| `.Owner` | string | Authenticated owner (usually an email address) |
+| `.Username` | string | Authenticated username when the identity provider supplies one |
+| `.Email` | string | Authenticated email when available |
+| `.Region` | string | Region name, empty on a standalone portal |
+| `.Labels` | map[string]string | Template labels merged with request labels |
+| `.AllowedSecrets` | []string | Secret names the pod may mount; empty denies all |
 | `.Param` | method | `Data.Param("cpu")` — same as `.Parameters.cpu` |
-| `quote` | func | `strconv.Quote` — use for env values, paths |
+| `quote` | func | Quote any value, including int64 — use for env values and paths |
 
 **Defaults injected when missing:**
-- The `workspace` container with the template image, `IfNotPresent`, SSH command, `SSH_AUTHORIZED_KEY`, working directory `.WorkspacePath`, port 22, CPU/memory requests from the `cpu`/`memory` parameters, and the workspace mount.
-- `automountServiceAccountToken: false` and pod `securityContext.fsGroup: 1000`.
+- The `workspace` container with the template image, `IfNotPresent`, SSH command, `SSH_AUTHORIZED_KEY`, `PODDY_WORKSPACE_USER`, `PODDY_WORKSPACE_UID`, `PODDY_WORKSPACE_GID`, `PODDY_WORKSPACE_GROUPS`, working directory `.WorkspacePath`, port 22, CPU/memory requests from the `cpu`/`memory` parameters, and the workspace mount.
+- `automountServiceAccountToken: false` by default, and pod `securityContext.fsGroup` from the template (default `1000`), plus `supplementalGroups` when configured.
 - The `workspace` volume: PVC when `storage` is non-empty, `emptyDir` otherwise.
 - The `code-server` sidecar when `browserVSCode` is `"true"`; it opens `.WorkspacePath`.
 - The portal sets `metadata.name`, `metadata.namespace`, labels (`app.kubernetes.io/name=poddy`, `poddy.io/workspace=<name>`, `poddy.io/template=<template>`), and `restartPolicy: Always` when empty.
@@ -399,7 +461,7 @@ No portal restart or `helm upgrade` of the portal is required. If the workspace 
 `ghcr.io/slimaineb/poddy-workspace-base` provides:
 - OpenSSH server on port 22
 - `dev` user (UID 1000), passwordless sudo
-- `/home/dev` default home directory owned by `dev:dev` (templates may use another `workspacePath`)
+- `/home/dev` default home directory owned by `dev:dev` (templates may use another `workspacePath`, `workspaceUser`, UID, GID, or `fsGroup`)
 - `/usr/local/bin/poddy-ssh-start` — writes `SSH_AUTHORIZED_KEY` to the workspace home's `.ssh/authorized_keys` and starts `sshd`
 - `/usr/local/bin/poddy-shell` — login-shell wrapper that raises SSH session OOM scores so `sshd` survives memory pressure
 - `/usr/local/bin/poddy` and `/usr/local/bin/poddy-agent` — the workspace CLI helpers and outbound agent
@@ -431,8 +493,12 @@ The persistent home volume is mounted at the template's `workspacePath`
 defaults in `/etc/skel` (seeded on first start) or `/etc/profile.d`.
 `poddy-ssh-start` copies `.bashrc`, `.profile`, and `.bash_logout` from
 `/etc/skel` when they are missing. It also receives `PODDY_WORKSPACE_PATH`,
-updates the `dev` user's home in `/etc/passwd`, and writes keys under that path.
-Custom images that do not start as root must update the user home themselves.
+`PODDY_WORKSPACE_USER`, `PODDY_WORKSPACE_UID`, `PODDY_WORKSPACE_GID`, and
+`PODDY_WORKSPACE_GROUPS`, creates or updates the user and its home, updates
+`AllowUsers` in `sshd_config.d`, and writes keys under that path. Custom images
+must include `shadow-utils` (`useradd`/`usermod`/`groupadd`) when they use a
+workspace user that is not already baked into the image. Images that do not
+start as root must prepare the user and home themselves.
 
 The repository uses these Dockerfiles:
 

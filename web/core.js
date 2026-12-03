@@ -646,6 +646,10 @@ function workspaceHome(workspace) {
   const value = typeof workspace === "string" ? "" : workspace.workspacePath;
   return typeof value === "string" && value.startsWith("/") ? value : "/home/dev";
 }
+function workspaceUser(workspace) {
+  const value = typeof workspace === "string" ? "" : workspace.workspaceUser;
+  return typeof value === "string" && value.trim() ? value.trim() : "dev";
+}
 function vscodeURL(workspace) {
   const name = typeof workspace === "string" ? workspace : workspace.name;
   const region = typeof workspace === "string" ? "" : workspace.region;
@@ -658,7 +662,7 @@ function gatewayURL(workspace, alias) {
     type: "ssh",
     host: alias || sshAlias(name, region),
     port: "22",
-    user: "dev",
+    user: workspaceUser(workspace),
     projectPath: workspaceHome(workspace),
   });
   return `jetbrains-gateway://connect#${params.toString()}`;

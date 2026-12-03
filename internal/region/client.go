@@ -55,6 +55,7 @@ type WorkspaceInfo struct {
 	Image                   string               `json:"image"`
 	Owner                   string               `json:"owner"`
 	WorkspacePath           string               `json:"workspacePath,omitempty"`
+	WorkspaceUser           string               `json:"workspaceUser,omitempty"`
 	Persistent              bool                 `json:"persistent"`
 	BrowserVSCode           bool                 `json:"browserVSCode"`
 	JupyterLab              bool                 `json:"jupyterLab"`
@@ -484,6 +485,8 @@ func infoFromMap(value map[string]any) WorkspaceInfo {
 	out.Phase, _ = value["phase"].(string)
 	out.Image, _ = value["image"].(string)
 	out.Owner, _ = value["owner"].(string)
+	out.WorkspacePath, _ = value["workspacePath"].(string)
+	out.WorkspaceUser, _ = value["workspaceUser"].(string)
 	out.Persistent, _ = value["persistent"].(bool)
 	out.BrowserVSCode, _ = value["browserVSCode"].(bool)
 	out.JupyterLab, _ = value["jupyterLab"].(bool)

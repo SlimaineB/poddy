@@ -367,6 +367,9 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Owner = ownerID(id.User)
+	req.OwnerUsername = id.User.Username
+	req.OwnerEmail = id.User.Email
+	req.Region = s.RegionName
 	req.PortalURL = s.externalAuthPortalURL(r)
 	if s.RegionMode && s.HubURL != "" {
 		req.PortalURL = s.HubURL

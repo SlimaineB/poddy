@@ -103,23 +103,44 @@ func (c *CA) PublicKey() ssh.PublicKey {
 }
 
 func (c *CA) AuthorizedKey() string {
-	return c.authorizedKey(true)
+	return c.AuthorizedKeyFor(WorkspacePrincipal, true)
 }
 
 func (c *CA) AuthorizedKeyUnrestricted() string {
-	return c.authorizedKey(false)
+	return c.AuthorizedKeyFor(WorkspacePrincipal, false)
 }
 
-func (c *CA) authorizedKey(loopbackOnly bool) string {
+// AuthorizedKeyFor authorizes certificates for one workspace login principal.
+// Templates can use a different workspace user, so the principal is part of the
+// rendered authorized_keys entry instead of a global constant.
+func (c *CA) AuthorizedKeyFor(principal string, loopbackOnly bool) string {
 	if c == nil {
 		return ""
+	}
+	principal = strings.TrimSpace(principal)
+	if !safePrincipal(principal) {
+		principal = WorkspacePrincipal
 	}
 	public := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(c.public)))
 	from := ""
 	if loopbackOnly {
 		from = `,from="127.0.0.1,::1"`
 	}
-	return fmt.Sprintf(`cert-authority,principals="%s"%s %s poddy-ca`, WorkspacePrincipal, from, public)
+	return fmt.Sprintf(`cert-authority,principals="%s"%s %s poddy-ca`, principal, from, public)
+}
+
+func safePrincipal(principal string) bool {
+	if principal == "" || len(principal) > 64 {
+		return false
+	}
+	for _, r := range principal {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func (c *CA) Sign(public ssh.PublicKey, principal, owner, workspace string, admin bool, ttl time.Duration) (*ssh.Certificate, error) {
@@ -129,8 +150,12 @@ func (c *CA) Sign(public ssh.PublicKey, principal, owner, workspace string, admi
 	if public == nil {
 		return nil, errors.New("public key is required")
 	}
-	if strings.TrimSpace(principal) == "" {
+	principal = strings.TrimSpace(principal)
+	if principal == "" {
 		principal = WorkspacePrincipal
+	}
+	if !safePrincipal(principal) {
+		return nil, errors.New("invalid principal")
 	}
 	if strings.TrimSpace(owner) == "" {
 		return nil, errors.New("owner is required")

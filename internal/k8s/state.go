@@ -32,6 +32,9 @@ type WorkspaceState struct {
 	Template           string            `json:"template,omitempty" yaml:"template,omitempty"`
 	TemplateVersion    string            `json:"templateVersion,omitempty" yaml:"templateVersion,omitempty"`
 	Owner              string            `json:"owner,omitempty" yaml:"owner,omitempty"`
+	OwnerUsername      string            `json:"ownerUsername,omitempty" yaml:"ownerUsername,omitempty"`
+	OwnerEmail         string            `json:"ownerEmail,omitempty" yaml:"ownerEmail,omitempty"`
+	Region             string            `json:"region,omitempty" yaml:"region,omitempty"`
 	Image              string            `json:"image,omitempty" yaml:"image,omitempty"`
 	CreatedAt          time.Time         `json:"createdAt,omitempty" yaml:"createdAt,omitempty"`
 	StoppedAt          time.Time         `json:"stoppedAt,omitempty" yaml:"stoppedAt,omitempty"`
@@ -39,6 +42,7 @@ type WorkspaceState struct {
 	Storage            string            `json:"storage,omitempty" yaml:"storage,omitempty"`
 	StorageClass       string            `json:"storageClass,omitempty" yaml:"storageClass,omitempty"`
 	WorkspacePath      string            `json:"workspacePath,omitempty" yaml:"workspacePath,omitempty"`
+	WorkspaceUser      string            `json:"workspaceUser,omitempty" yaml:"workspaceUser,omitempty"`
 	Parameters         map[string]string `json:"parameters,omitempty" yaml:"parameters,omitempty"`
 	Apps               []string          `json:"apps,omitempty" yaml:"apps,omitempty"`
 	Schedule           *Schedule         `json:"schedule,omitempty" yaml:"schedule,omitempty"`

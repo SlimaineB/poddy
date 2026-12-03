@@ -23,6 +23,7 @@ var templateManagedAnnotations = []string{
 	annotationStorage,
 	annotationStorageClass,
 	annotationWorkspacePath,
+	annotationWorkspaceUser,
 	annotationPortalURL,
 	annotationTemplateVersion,
 }
@@ -60,6 +61,9 @@ func (m *Manager) updateTemplate(ctx context.Context, name, version string) (Wor
 	}
 
 	state := stateFromStatefulSet(sts)
+	if state.Region == "" {
+		state.Region = m.Region
+	}
 	update, err := m.prepareTemplateUpdate(ctx, name, state, version)
 	if err != nil {
 		return Workspace{}, err
@@ -96,13 +100,16 @@ func (m *Manager) prepareTemplateUpdate(ctx context.Context, name string, state 
 	}
 
 	resolved, err := m.resolveTemplate(CreateRequest{
-		Name:       name,
-		Template:   templateName,
-		Parameters: mergeTemplateParameters(state, tmpl),
-		Apps:       state.Apps,
-		Owner:      state.Owner,
-		Storage:    state.Storage,
-		PortalURL:  state.PortalURL,
+		Name:          name,
+		Template:      templateName,
+		Parameters:    mergeTemplateParameters(state, tmpl),
+		Apps:          state.Apps,
+		Owner:         state.Owner,
+		OwnerUsername: state.OwnerUsername,
+		OwnerEmail:    state.OwnerEmail,
+		Region:        state.Region,
+		Storage:       state.Storage,
+		PortalURL:     state.PortalURL,
 	}, templateName, tmpl)
 	if err != nil {
 		return nil, err
@@ -154,6 +161,9 @@ func (m *Manager) buildUpdatedPod(ctx context.Context, name string, state Worksp
 	if pod.Labels == nil {
 		pod.Labels = map[string]string{}
 	}
+	for key, value := range resolved.labels {
+		pod.Labels[key] = value
+	}
 	for key, value := range labels(name) {
 		pod.Labels[key] = value
 	}
@@ -164,7 +174,13 @@ func (m *Manager) buildUpdatedPod(ctx context.Context, name string, state Worksp
 	if state.Owner != "" {
 		pod.Annotations[annotationOwner] = state.Owner
 	}
-	if err := m.applyWorkspaceRuntime(ctx, pod, state.Owner, state.Template, name, state.PortalURL, tmpl.ExternalAuth); err != nil {
+	if pod.Annotations == nil {
+		pod.Annotations = map[string]string{}
+	}
+	setAnnotation(pod.Annotations, annotationOwnerUsername, state.OwnerUsername)
+	setAnnotation(pod.Annotations, annotationOwnerEmail, state.OwnerEmail)
+	setAnnotation(pod.Annotations, annotationRegion, state.Region)
+	if err := m.applyWorkspaceRuntime(ctx, pod, state.Owner, state.Template, name, state.PortalURL, resolved.workspaceUser, tmpl.ExternalAuth); err != nil {
 		return nil, err
 	}
 	if pod.Spec.RestartPolicy == "" {
@@ -181,6 +197,7 @@ func (m *Manager) buildUpdatedPod(ctx context.Context, name string, state Worksp
 	}
 	setAnnotation(pod.Annotations, annotationStorageClass, storageClass)
 	setAnnotation(pod.Annotations, annotationWorkspacePath, resolved.workspacePath)
+	setAnnotation(pod.Annotations, annotationWorkspaceUser, resolved.workspaceUser)
 	setAnnotation(pod.Annotations, annotationPortalURL, state.PortalURL)
 	if len(resolved.params) > 0 {
 		if raw, err := json.Marshal(resolved.params); err == nil {

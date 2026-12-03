@@ -6,23 +6,69 @@ set -e
 # the default score while SSH sessions are raised by poddy-shell.
 printf '%s\n' -1000 > /proc/self/oom_score_adj 2>/dev/null || true
 
+WORKSPACE_USER="${PODDY_WORKSPACE_USER:-dev}"
+WORKSPACE_UID="${PODDY_WORKSPACE_UID:-1000}"
+WORKSPACE_GID="${PODDY_WORKSPACE_GID:-1000}"
+WORKSPACE_GROUPS="${PODDY_WORKSPACE_GROUPS:-}"
 WORKSPACE_HOME="${PODDY_WORKSPACE_PATH:-/home/dev}"
+export HOME="$WORKSPACE_HOME"
+
+# Resolve the primary group by GID so templates can choose a UID/GID that does
+# not match the image's baked-in user. Create missing users when the image has
+# the usual shadow-utils tools.
+group_name=$(getent group "$WORKSPACE_GID" 2>/dev/null | cut -d: -f1)
+if [ -z "$group_name" ]; then
+  group_name="$WORKSPACE_USER"
+  if ! getent group "$group_name" >/dev/null 2>&1; then
+    groupadd -g "$WORKSPACE_GID" "$group_name" 2>/dev/null || true
+  fi
+fi
+if ! getent passwd "$WORKSPACE_USER" >/dev/null 2>&1; then
+  if command -v useradd >/dev/null 2>&1; then
+    useradd -u "$WORKSPACE_UID" -g "$group_name" -d "$WORKSPACE_HOME" -s /bin/bash -m "$WORKSPACE_USER" 2>/dev/null \
+      || echo "poddy-ssh-start: cannot create workspace user $WORKSPACE_USER" >&2
+  else
+    echo "poddy-ssh-start: workspace user $WORKSPACE_USER does not exist and useradd is unavailable" >&2
+    exit 1
+  fi
+elif command -v usermod >/dev/null 2>&1; then
+  usermod -u "$WORKSPACE_UID" -g "$group_name" -d "$WORKSPACE_HOME" "$WORKSPACE_USER" 2>/dev/null \
+    || echo "poddy-ssh-start: cannot update $WORKSPACE_USER to $WORKSPACE_UID:$WORKSPACE_GID" >&2
+fi
+# useradd leaves the shadow password locked. OpenSSH rejects locked accounts even
+# for public-key auth, so disable password login the same way the base image does.
+if command -v usermod >/dev/null 2>&1; then
+  usermod -p '*' "$WORKSPACE_USER" 2>/dev/null \
+    || echo "poddy-ssh-start: cannot unlock $WORKSPACE_USER for public-key auth" >&2
+fi
+
+if [ -n "$WORKSPACE_GROUPS" ] && command -v usermod >/dev/null 2>&1; then
+  old_ifs=$IFS
+  IFS=,
+  set -- $WORKSPACE_GROUPS
+  IFS=$old_ifs
+  for group in "$@"; do
+    [ -n "$group" ] || continue
+    case "$group" in
+      *[!0-9]*) group_name="$group" ;;
+      *) group_name=$(getent group "$group" 2>/dev/null | cut -d: -f1) ;;
+    esac
+    [ -n "$group_name" ] && usermod -aG "$group_name" "$WORKSPACE_USER" 2>/dev/null || true
+  done
+fi
 
 # Keep the legacy /workspace path usable for images that still use it, while
 # WORKSPACE_HOME is the primary persistent workspace home.
-chown dev:dev "$WORKSPACE_HOME" /workspace 2>/dev/null || true
-
-# sshd resolves the user's home from /etc/passwd. Update it so SSH sessions land
-# in the template's workspacePath instead of the image's baked-in /home/dev.
-if [ "$WORKSPACE_HOME" != "/home/dev" ] && command -v usermod >/dev/null 2>&1; then
-  usermod -d "$WORKSPACE_HOME" dev 2>/dev/null || echo "poddy-ssh-start: cannot update dev home to $WORKSPACE_HOME" >&2
+chown "$WORKSPACE_USER:$WORKSPACE_GID" "$WORKSPACE_HOME" /workspace 2>/dev/null || true
+if [ "$(stat -c %u "$WORKSPACE_HOME" 2>/dev/null)" != "$WORKSPACE_UID" ]; then
+  chown -R "$WORKSPACE_USER:$WORKSPACE_GID" "$WORKSPACE_HOME" 2>/dev/null || true
 fi
 
 # Route SSH sessions through poddy-shell, which raises their OOM score so the
 # kernel prefers killing user workloads instead of sshd. Keep the image's shell
 # so custom images continue to use bash, zsh, fish, etc.
 if [ -x /usr/local/bin/poddy-shell ] && command -v usermod >/dev/null 2>&1; then
-  current_shell=$(getent passwd dev 2>/dev/null | cut -d: -f7)
+  current_shell=$(getent passwd "$WORKSPACE_USER" 2>/dev/null | cut -d: -f7)
   case "$current_shell" in
     ""|/usr/local/bin/poddy-shell)
       if [ ! -s /etc/poddy/user-shell ]; then
@@ -38,26 +84,47 @@ if [ -x /usr/local/bin/poddy-shell ] && command -v usermod >/dev/null 2>&1; then
       || printf '%s\n' "$current_shell" > /run/poddy/user-shell 2>/dev/null \
       || true
   fi
-  if [ "$(getent passwd dev 2>/dev/null | cut -d: -f7)" != "/usr/local/bin/poddy-shell" ]; then
-    usermod -s /usr/local/bin/poddy-shell dev 2>/dev/null \
+  if [ "$(getent passwd "$WORKSPACE_USER" 2>/dev/null | cut -d: -f7)" != "/usr/local/bin/poddy-shell" ]; then
+    usermod -s /usr/local/bin/poddy-shell "$WORKSPACE_USER" 2>/dev/null \
       || echo "poddy-ssh-start: cannot install OOM-protecting shell wrapper" >&2
   fi
+fi
+
+# OpenSSH reads the first AllowUsers value it sees. Rewrite an existing Poddy
+# drop-in or add one so a template-specific workspace user can log in.
+updated_allow_users=false
+for conf in /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf; do
+  [ -f "$conf" ] || continue
+  if grep -q '^[[:space:]]*AllowUsers[[:space:]]' "$conf"; then
+    tmp="$conf.poddy.$$"
+    if sed "s/^[[:space:]]*AllowUsers.*/AllowUsers $WORKSPACE_USER/" "$conf" >"$tmp"; then
+      mv "$tmp" "$conf"
+      updated_allow_users=true
+    else
+      rm -f "$tmp"
+    fi
+  fi
+done
+if [ "$updated_allow_users" = false ] && ! grep -qs '^[[:space:]]*AllowUsers' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null; then
+  mkdir -p /etc/ssh/sshd_config.d
+  printf 'AllowUsers %s\n' "$WORKSPACE_USER" > /etc/ssh/sshd_config.d/99-poddy-user.conf
 fi
 
 # The PV can be mounted 2777 by the provisioner; sshd StrictModes rejects that.
 chmod 700 "$WORKSPACE_HOME"
 
 mkdir -p "$WORKSPACE_HOME/.ssh" "$WORKSPACE_HOME/.npm-global" "$WORKSPACE_HOME/.local/bin" "$WORKSPACE_HOME/go/bin"
-chown dev:dev "$WORKSPACE_HOME/.npm-global" "$WORKSPACE_HOME/.local/bin" "$WORKSPACE_HOME/go/bin"
+chown "$WORKSPACE_USER:$WORKSPACE_GID" "$WORKSPACE_HOME/.npm-global" "$WORKSPACE_HOME/.local/bin" "$WORKSPACE_HOME/go/bin"
 for file in .bashrc .profile .bash_logout; do
   if [ ! -e "$WORKSPACE_HOME/$file" ] && [ -e "/etc/skel/$file" ]; then
     cp "/etc/skel/$file" "$WORKSPACE_HOME/$file"
   fi
 done
-chown dev:dev "$WORKSPACE_HOME/.bashrc" "$WORKSPACE_HOME/.profile" "$WORKSPACE_HOME/.bash_logout" 2>/dev/null || true
+chown "$WORKSPACE_USER:$WORKSPACE_GID" "$WORKSPACE_HOME/.bashrc" "$WORKSPACE_HOME/.profile" "$WORKSPACE_HOME/.bash_logout" 2>/dev/null || true
 
 # Apply the user's dotfiles repository before sshd starts. The helper skips
-# .ssh, never blocks SSH on a failed clone, and keeps WORKSPACE_HOME owned by dev.
+# .ssh, never blocks SSH on a failed clone, and keeps WORKSPACE_HOME owned by
+# the configured workspace user.
 if [ -n "${PODDY_DOTFILES_URL:-}" ] && [ -x /usr/local/bin/poddy-dotfiles ]; then
   /usr/local/bin/poddy-dotfiles || echo "poddy-dotfiles failed; continuing without dotfiles" >&2
 fi
@@ -69,7 +136,7 @@ fi
 # changes. Keep the legacy env-based file for deployments without the mount.
 install_keys() {
   cp /etc/poddy/ssh/authorized_keys "$WORKSPACE_HOME/.ssh/authorized_keys.new"
-  chown dev:dev "$WORKSPACE_HOME/.ssh/authorized_keys.new"
+  chown "$WORKSPACE_USER:$WORKSPACE_GID" "$WORKSPACE_HOME/.ssh/authorized_keys.new"
   chmod 600 "$WORKSPACE_HOME/.ssh/authorized_keys.new"
   mv "$WORKSPACE_HOME/.ssh/authorized_keys.new" "$WORKSPACE_HOME/.ssh/authorized_keys"
 }
@@ -85,10 +152,10 @@ if [ -f /etc/poddy/ssh/authorized_keys ]; then
   ) &
 else
   printf '%s\n' "$SSH_AUTHORIZED_KEY" > "$WORKSPACE_HOME/.ssh/authorized_keys"
-  chown dev:dev "$WORKSPACE_HOME/.ssh/authorized_keys"
+  chown "$WORKSPACE_USER:$WORKSPACE_GID" "$WORKSPACE_HOME/.ssh/authorized_keys"
   chmod 600 "$WORKSPACE_HOME/.ssh/authorized_keys"
 fi
-chown -R dev:dev "$WORKSPACE_HOME/.ssh"
+chown -R "$WORKSPACE_USER:$WORKSPACE_GID" "$WORKSPACE_HOME/.ssh"
 chmod 700 "$WORKSPACE_HOME/.ssh"
 
 run_agent() {

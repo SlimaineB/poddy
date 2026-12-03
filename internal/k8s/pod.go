@@ -6,6 +6,8 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+
+	"poddy/internal/templates"
 )
 
 func hasContainer(pod *corev1.Pod, name string) bool {
@@ -45,6 +47,8 @@ func toWorkspace(pod *corev1.Pod) Workspace {
 		GPU:                quantityString(gpu),
 		Storage:            storageFromPod(pod),
 		WorkspacePath:      workspacePathFromPod(pod),
+		WorkspaceUser:      workspaceUserFromPod(pod),
+		Labels:             copyStringMap(pod.Labels),
 		CreatedAt:          pod.CreationTimestamp.Time,
 		StartedAt:          workspaceStartedAt(pod),
 		IdleTimeoutMinutes: idleTimeoutFromAnnotations(pod.Annotations),
@@ -93,6 +97,8 @@ func workspaceFromState(state WorkspaceState, phase string) Workspace {
 		GPU:                quantityString(gpu),
 		Storage:            state.Storage,
 		WorkspacePath:      workspacePathFromState(state),
+		WorkspaceUser:      workspaceUserFromState(state),
+		Labels:             copyStringMap(state.Labels),
 		CreatedAt:          state.CreatedAt,
 		IdleTimeoutMinutes: cloneInt(idleTimeout),
 		Schedule:           cloneSchedule(state.Schedule),
@@ -166,6 +172,39 @@ func workspacePathFromPod(pod *corev1.Pod) string {
 		}
 	}
 	return WorkspacePath
+}
+
+func workspaceUserFromPod(pod *corev1.Pod) string {
+	if pod != nil {
+		if value := strings.TrimSpace(pod.Annotations[annotationWorkspaceUser]); value != "" {
+			return value
+		}
+		if container := containerByName(pod, ContainerName); container != nil {
+			for _, env := range container.Env {
+				if env.Name == "PODDY_WORKSPACE_USER" && strings.TrimSpace(env.Value) != "" {
+					return strings.TrimSpace(env.Value)
+				}
+			}
+		}
+	}
+	return templates.DefaultWorkspaceUser
+}
+
+func workspaceUserFromState(state WorkspaceState) string {
+	if value := strings.TrimSpace(state.WorkspaceUser); value != "" {
+		return value
+	}
+	for _, container := range state.Spec.Containers {
+		if container.Name != ContainerName {
+			continue
+		}
+		for _, env := range container.Env {
+			if env.Name == "PODDY_WORKSPACE_USER" && strings.TrimSpace(env.Value) != "" {
+				return strings.TrimSpace(env.Value)
+			}
+		}
+	}
+	return templates.DefaultWorkspaceUser
 }
 
 func workspacePathFromState(state WorkspaceState) string {

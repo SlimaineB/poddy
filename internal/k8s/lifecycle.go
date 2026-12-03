@@ -171,7 +171,7 @@ func (m *Manager) startStatefulSet(ctx context.Context, sts *appsv1.StatefulSet)
 	}
 
 	pod := podFromStatefulSet(sts)
-	if err := m.applyWorkspaceRuntime(ctx, pod, state.Owner, state.Template, name, state.PortalURL, m.externalAuthFor(state.Template, state.TemplateVersion)); err != nil {
+	if err := m.applyWorkspaceRuntime(ctx, pod, state.Owner, state.Template, name, state.PortalURL, workspaceUserFromState(state), m.externalAuthFor(state.Template, state.TemplateVersion)); err != nil {
 		return Workspace{}, err
 	}
 
@@ -217,7 +217,7 @@ func (m *Manager) startFromState(ctx context.Context, name string, state Workspa
 	}
 
 	pod := m.podFromState(state)
-	if err := m.applyWorkspaceRuntime(ctx, pod, state.Owner, state.Template, state.Name, state.PortalURL, m.externalAuthFor(state.Template, state.TemplateVersion)); err != nil {
+	if err := m.applyWorkspaceRuntime(ctx, pod, state.Owner, state.Template, state.Name, state.PortalURL, workspaceUserFromState(state), m.externalAuthFor(state.Template, state.TemplateVersion)); err != nil {
 		return Workspace{}, err
 	}
 	if err := m.ensureGoverningService(ctx); err != nil {
@@ -276,7 +276,7 @@ func (m *Manager) restart(ctx context.Context, name string) (Workspace, error) {
 
 	state := stateFromStatefulSet(sts)
 	pod := podFromStatefulSet(sts)
-	if err := m.applyWorkspaceRuntime(ctx, pod, state.Owner, state.Template, name, state.PortalURL, m.externalAuthFor(state.Template, state.TemplateVersion)); err != nil {
+	if err := m.applyWorkspaceRuntime(ctx, pod, state.Owner, state.Template, name, state.PortalURL, workspaceUserFromState(state), m.externalAuthFor(state.Template, state.TemplateVersion)); err != nil {
 		return Workspace{}, err
 	}
 
@@ -347,11 +347,15 @@ func (m *Manager) podFromState(state WorkspaceState) *corev1.Pod {
 	}
 	delete(pod.Annotations, annotationState)
 	setAnnotation(pod.Annotations, annotationWorkspacePath, workspacePathFromState(state))
+	setAnnotation(pod.Annotations, annotationWorkspaceUser, workspaceUserFromState(state))
 	setIdleTimeoutAnnotation(pod.Annotations, state.IdleTimeoutMinutes)
 	if state.Owner != "" {
 		pod.Annotations[annotationOwner] = state.Owner
 	}
-	keys := m.authorizedKeysFor(state.Owner)
+	setAnnotation(pod.Annotations, annotationOwnerUsername, state.OwnerUsername)
+	setAnnotation(pod.Annotations, annotationOwnerEmail, state.OwnerEmail)
+	setAnnotation(pod.Annotations, annotationRegion, state.Region)
+	keys := m.authorizedKeysFor(state.Owner, workspaceUserFromState(state))
 	for i := range pod.Spec.Containers {
 		if pod.Spec.Containers[i].Name == ContainerName && len(keys) > 0 {
 			setEnv(&pod.Spec.Containers[i], "SSH_AUTHORIZED_KEY", strings.Join(keys, "\n"))
@@ -377,11 +381,15 @@ func (m *Manager) stateForPod(ctx context.Context, pod *corev1.Pod) WorkspaceSta
 		Template:        pod.Labels[labelTemplate],
 		TemplateVersion: pod.Annotations[annotationTemplateVersion],
 		Owner:           Owner(pod),
+		OwnerUsername:   pod.Annotations[annotationOwnerUsername],
+		OwnerEmail:      pod.Annotations[annotationOwnerEmail],
+		Region:          pod.Annotations[annotationRegion],
 		Image:           containerImage(pod, ContainerName),
 		CreatedAt:       pod.CreationTimestamp.Time,
 		Storage:         pod.Annotations[annotationStorage],
 		StorageClass:    pod.Annotations[annotationStorageClass],
 		WorkspacePath:   workspacePathFromPod(pod),
+		WorkspaceUser:   workspaceUserFromPod(pod),
 		Parameters:      parametersFromAnnotations(pod.Annotations),
 		Apps:            appsFromAnnotations(pod.Annotations),
 		Schedule:        scheduleFromPod(pod),

@@ -47,7 +47,10 @@ const (
 	// annotationOwner holds the authenticated owner. It is an annotation rather
 	// than a label because email addresses (and some usernames) are not valid
 	// Kubernetes label values.
-	annotationOwner = "poddy.io/owner"
+	annotationOwner         = "poddy.io/owner"
+	annotationOwnerUsername = "poddy.io/owner-username"
+	annotationOwnerEmail    = "poddy.io/owner-email"
+	annotationRegion        = "poddy.io/region"
 	// annotationExternalAuthEnv records the environment variable names injected
 	// from external auth so tokens are stripped from stopped StatefulSet templates.
 	annotationExternalAuthEnv = "poddy.io/external-auth-env"
@@ -92,7 +95,9 @@ type Workspace struct {
 	GPU                     string            `json:"gpu,omitempty"`
 	Storage                 string            `json:"storage,omitempty"`
 	WorkspacePath           string            `json:"workspacePath,omitempty"`
+	WorkspaceUser           string            `json:"workspaceUser,omitempty"`
 	Region                  string            `json:"region,omitempty"`
+	Labels                  map[string]string `json:"labels,omitempty"`
 	CreatedAt               time.Time         `json:"createdAt"`
 	StartedAt               *time.Time        `json:"startedAt,omitempty"`
 	IdleTimeoutMinutes      *int              `json:"idleTimeoutMinutes,omitempty"`
@@ -111,14 +116,19 @@ type CreateRequest struct {
 	Parameters map[string]string `json:"parameters"`
 	Apps       []string          `json:"apps"`
 
-	Image   string `json:"image,omitempty"`
-	CPU     string `json:"cpu,omitempty"`
-	Memory  string `json:"memory,omitempty"`
-	Storage string `json:"storage,omitempty"`
+	Image   string            `json:"image,omitempty"`
+	CPU     string            `json:"cpu,omitempty"`
+	Memory  string            `json:"memory,omitempty"`
+	Storage string            `json:"storage,omitempty"`
+	Labels  map[string]string `json:"labels,omitempty"`
 
-	// Owner and PortalURL are set by the portal from the authenticated request.
-	Owner     string `json:"-"`
-	PortalURL string `json:"-"`
+	// Owner, identity fields and PortalURL are set by the portal from the
+	// authenticated request. Region is filled by the region manager.
+	Owner         string `json:"-"`
+	OwnerUsername string `json:"-"`
+	OwnerEmail    string `json:"-"`
+	Region        string `json:"-"`
+	PortalURL     string `json:"-"`
 
 	ExternalAuthReady bool              `json:"externalAuthReady,omitempty"`
 	ExternalAuthEnv   map[string]string `json:"externalAuthEnv,omitempty"`
@@ -527,6 +537,9 @@ type resolvedCreate struct {
 	params        map[string]string
 	storage       string
 	workspacePath string
+	workspaceUser string
+	region        string
+	labels        map[string]string
 	apps          []string
 	pod           *corev1.Pod
 }
@@ -581,9 +594,13 @@ func (m *Manager) resolveTemplate(req CreateRequest, templateName string, tmpl *
 	}
 	storage := params["storage"]
 
-	workspacePath, err := tmpl.ResolveWorkspacePath(params)
+	labels, err := mergeLabels(tmpl.Labels, req.Labels)
 	if err != nil {
 		return resolvedCreate{}, err
+	}
+	region := strings.TrimSpace(req.Region)
+	if region == "" {
+		region = m.Region
 	}
 	image := req.Image
 	if image == "" {
@@ -595,11 +612,22 @@ func (m *Manager) resolveTemplate(req CreateRequest, templateName string, tmpl *
 		PodName:        PodName(req.Name),
 		PVCName:        PVCName(req.Name),
 		Image:          image,
+		Owner:          req.Owner,
+		Username:       req.OwnerUsername,
+		Email:          req.OwnerEmail,
+		Region:         region,
+		Labels:         labels,
 		Parameters:     params,
 		Storage:        storage,
-		WorkspacePath:  workspacePath,
-		AuthorizedKeys: strings.Join(m.authorizedKeysFor(req.Owner), "\n"),
+		AuthorizedKeys: strings.Join(m.authorizedKeysFor(req.Owner, tmpl.WorkspaceUser), "\n"),
 	}
+	data = tmpl.PrepareData(data)
+	workspacePath, err := tmpl.ResolveWorkspacePathData(params, data)
+	if err != nil {
+		return resolvedCreate{}, err
+	}
+	data.WorkspacePath = workspacePath
+	data.HomePath = workspacePath
 	pod, err := tmpl.Render(data)
 	if err != nil {
 		return resolvedCreate{}, err
@@ -615,9 +643,34 @@ func (m *Manager) resolveTemplate(req CreateRequest, templateName string, tmpl *
 		params:        params,
 		storage:       storage,
 		workspacePath: workspacePath,
+		workspaceUser: data.WorkspaceUser,
+		region:        region,
+		labels:        labels,
 		apps:          apps,
 		pod:           pod,
 	}, nil
+}
+
+func mergeLabels(groups ...map[string]string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, group := range groups {
+		for key, value := range group {
+			if strings.HasPrefix(key, "poddy.io/") || strings.HasPrefix(key, "app.kubernetes.io/") {
+				return nil, fmt.Errorf("label %q is reserved", key)
+			}
+			if errs := validation.IsQualifiedName(key); len(errs) > 0 {
+				return nil, fmt.Errorf("invalid label %q: %s", key, errs[0])
+			}
+			if errs := validation.IsValidLabelValue(value); len(errs) > 0 {
+				return nil, fmt.Errorf("invalid label %q: %s", key, errs[0])
+			}
+			out[key] = value
+		}
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }
 
 func templateHasParameter(tmpl *templates.Template, name string) bool {
@@ -706,6 +759,9 @@ func (m *Manager) create(ctx context.Context, req CreateRequest) (Workspace, err
 	if pod.Labels == nil {
 		pod.Labels = map[string]string{}
 	}
+	for key, value := range resolved.labels {
+		pod.Labels[key] = value
+	}
 	for key, value := range labels(req.Name) {
 		pod.Labels[key] = value
 	}
@@ -716,6 +772,12 @@ func (m *Manager) create(ctx context.Context, req CreateRequest) (Workspace, err
 		}
 		pod.Annotations[annotationOwner] = req.Owner
 	}
+	if pod.Annotations == nil {
+		pod.Annotations = map[string]string{}
+	}
+	setAnnotation(pod.Annotations, annotationOwnerUsername, req.OwnerUsername)
+	setAnnotation(pod.Annotations, annotationOwnerEmail, req.OwnerEmail)
+	setAnnotation(pod.Annotations, annotationRegion, resolved.region)
 	cleanup := func() {
 		if createdPVC {
 			_ = m.deletePVC(ctx, req.Name)
@@ -727,7 +789,7 @@ func (m *Manager) create(ctx context.Context, req CreateRequest) (Workspace, err
 		cleanup()
 		return Workspace{}, err
 	}
-	if err := m.applySSHKeys(ctx, pod, req.Name, req.Owner); err != nil {
+	if err := m.applySSHKeys(ctx, pod, req.Name, req.Owner, resolved.workspaceUser); err != nil {
 		cleanup()
 		return Workspace{}, fmt.Errorf("SSH keys: %w", err)
 	}
@@ -764,6 +826,7 @@ func (m *Manager) create(ctx context.Context, req CreateRequest) (Workspace, err
 	setAnnotation(pod.Annotations, annotationStorage, storage)
 	setAnnotation(pod.Annotations, annotationStorageClass, params["storageClass"])
 	setAnnotation(pod.Annotations, annotationWorkspacePath, resolved.workspacePath)
+	setAnnotation(pod.Annotations, annotationWorkspaceUser, resolved.workspaceUser)
 	setAnnotation(pod.Annotations, annotationPortalURL, req.PortalURL)
 	if params != nil {
 		if raw, err := json.Marshal(params); err == nil {
@@ -870,7 +933,7 @@ func (m *Manager) delete(ctx context.Context, name string) error {
 
 // Stop deletes the workspace pod but keeps its persistent volume and a stored
 // copy of the rendered spec so it can be started again.
-func (m *Manager) authorizedKeysFor(owner string) []string {
+func (m *Manager) authorizedKeysFor(owner, workspaceUser string) []string {
 	var keys []string
 	if m.SSHKeys != nil {
 		keys = m.SSHKeys.ForOwner(owner)
@@ -880,9 +943,9 @@ func (m *Manager) authorizedKeysFor(owner string) []string {
 	if m.SSHCA == nil {
 		return keys
 	}
-	ca := m.SSHCA.AuthorizedKeyUnrestricted()
+	ca := m.SSHCA.AuthorizedKeyFor(workspaceUser, false)
 	if m.SSHRequireAgent {
-		ca = m.SSHCA.AuthorizedKey()
+		ca = m.SSHCA.AuthorizedKeyFor(workspaceUser, true)
 	}
 	if ca == "" {
 		return keys

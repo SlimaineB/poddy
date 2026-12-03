@@ -247,7 +247,7 @@ func TestDesktopEditorScheme(t *testing.T) {
 }
 
 func TestGatewayURL(t *testing.T) {
-	u, err := url.Parse(gatewayURL("poddy-ssh-eu-app", "/home/alice"))
+	u, err := url.Parse(gatewayURL("poddy-ssh-eu-app", "/home/alice", "alice"))
 	if err != nil {
 		t.Fatal(err)
 	}

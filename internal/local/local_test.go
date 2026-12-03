@@ -20,10 +20,10 @@ func TestEnsureKeyAndConfig(t *testing.T) {
 		t.Fatalf("public key = %q", l.Public)
 	}
 
-	if err := l.WriteSSHConfig("app", 2222); err != nil {
+	if err := l.WriteSSHConfig("app", 2222, "dev"); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.WriteSSHConfig("app", 2223); err != nil {
+	if err := l.WriteSSHConfig("app", 2223, "dev"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -65,7 +65,7 @@ func TestWriteWindowsSSHConfig(t *testing.T) {
 	l.WindowsKeyFile = filepath.Join(home, "windows", "poddy_id_ed25519")
 	l.WindowsKeyPath = `C:\Users\test\.ssh\poddy_id_ed25519`
 
-	if err := l.WriteWindowsSSHConfig("app", 2200); err != nil {
+	if err := l.WriteWindowsSSHConfig("app", 2200, "dev"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(l.WindowsKeyFile); err != nil {

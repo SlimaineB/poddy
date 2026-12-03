@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"text/template"
 
 	corev1 "k8s.io/api/core/v1"
@@ -31,6 +32,28 @@ func ApplyDefaults(raw []byte, data Data) (*corev1.Pod, error) {
 	}
 	if data.WorkspacePath == "" {
 		data.WorkspacePath = WorkspacePath
+	}
+	if data.HomePath == "" {
+		data.HomePath = data.WorkspacePath
+	}
+	if data.WorkspaceUser == "" {
+		data.WorkspaceUser = DefaultWorkspaceUser
+	}
+	if data.WorkspaceUID == 0 {
+		data.WorkspaceUID = DefaultWorkspaceUID
+	}
+	if data.WorkspaceGID == 0 {
+		data.WorkspaceGID = DefaultWorkspaceGID
+	}
+	if data.FSGroup == 0 {
+		data.FSGroup = DefaultWorkspaceFSGID
+	}
+	if data.WorkspaceGroups == "" && len(data.SupplementalGroups) > 0 {
+		groups := make([]string, 0, len(data.SupplementalGroups))
+		for _, group := range data.SupplementalGroups {
+			groups = append(groups, strconv.FormatInt(group, 10))
+		}
+		data.WorkspaceGroups = strings.Join(groups, ",")
 	}
 	if data.SSHCommand == "" {
 		data.SSHCommand = SSHCommand
@@ -80,14 +103,14 @@ func ApplyDefaults(raw []byte, data Data) (*corev1.Pod, error) {
 	if data.Storage != "" {
 		expectedPVC = data.PVCName
 	}
-	if err := validateWorkspacePod(&merged, expectedPVC, data.AllowPrivileged); err != nil {
+	if err := validateWorkspacePod(&merged, expectedPVC, data.AllowPrivileged, data.AllowedSecrets); err != nil {
 		return nil, fmt.Errorf("unsafe pod template: %w", err)
 	}
 	return &merged, nil
 }
 
 func renderDefaultPod(data Data) (*corev1.Pod, error) {
-	tmpl, err := template.New("defaults").Funcs(template.FuncMap{"quote": strconv.Quote}).Parse(string(defaultPodTemplate))
+	tmpl, err := template.New("defaults").Funcs(template.FuncMap{"quote": quoteValue}).Parse(string(defaultPodTemplate))
 	if err != nil {
 		return nil, fmt.Errorf("parse default pod: %w", err)
 	}

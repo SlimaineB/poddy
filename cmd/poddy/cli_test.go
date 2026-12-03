@@ -41,8 +41,12 @@ func TestGenerateCLIConfig(t *testing.T) {
 		SSHHost:    "ssh.example.com",
 		SSHPort:    "2222",
 	}
-	text := generateCLIConfig(portal, "/home/alice/.ssh/poddy_ed25519")
+	text := generateCLIConfig(portal, "/home/alice/.ssh/poddy_ed25519", []cliWorkspace{{
+		Name:          "app",
+		WorkspaceUser: "alice",
+	}})
 	for _, want := range []string{
+		"Host poddy-ssh-app\n    User alice",
 		"Host poddy-ssh-*",
 		"ProxyCommand ssh -W %h:%p poddy-portal-",
 		"HostName ssh.example.com",
@@ -53,6 +57,9 @@ func TestGenerateCLIConfig(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Fatalf("config does not contain %q:\n%s", want, text)
 		}
+	}
+	if strings.Index(text, "Host poddy-ssh-app") > strings.Index(text, "Host poddy-ssh-*") {
+		t.Fatalf("workspace-specific host must precede the wildcard:\n%s", text)
 	}
 	if strings.Contains(text, "StrictHostKeyChecking no") || strings.Contains(text, "UserKnownHostsFile /dev/null") {
 		t.Fatalf("config disables host key verification:\n%s", text)
@@ -90,7 +97,7 @@ func TestInstallManagedConfigIsIdempotent(t *testing.T) {
 }
 
 func TestCLISSHArgs(t *testing.T) {
-	args := cliSSHArgs("ssh.example.com", "2222", "/home/alice/.ssh/key", "demo", false, "")
+	args := cliSSHArgs("ssh.example.com", "2222", "/home/alice/.ssh/key", "demo", "dev", false, "")
 	joined := strings.Join(args, " ")
 	for _, want := range []string{
 		"ProxyCommand=ssh -W %h:%p -p 2222 -i /home/alice/.ssh/key",

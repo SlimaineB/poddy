@@ -7,7 +7,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-func validateWorkspacePod(pod *corev1.Pod, expectedPVC string, allowPrivileged bool) error {
+func validateWorkspacePod(pod *corev1.Pod, expectedPVC string, allowPrivileged bool, allowedSecrets []string) error {
 	if pod.Spec.HostNetwork {
 		return fmt.Errorf("hostNetwork is not allowed")
 	}
@@ -16,12 +16,6 @@ func validateWorkspacePod(pod *corev1.Pod, expectedPVC string, allowPrivileged b
 	}
 	if pod.Spec.HostIPC {
 		return fmt.Errorf("hostIPC is not allowed")
-	}
-	if pod.Spec.ServiceAccountName != "" {
-		return fmt.Errorf("serviceAccountName is not allowed")
-	}
-	if pod.Spec.AutomountServiceAccountToken != nil && *pod.Spec.AutomountServiceAccountToken {
-		return fmt.Errorf("automountServiceAccountToken must be false")
 	}
 	if pod.Spec.PriorityClassName != "" {
 		return fmt.Errorf("priorityClassName is not allowed")
@@ -52,13 +46,14 @@ func validateWorkspacePod(pod *corev1.Pod, expectedPVC string, allowPrivileged b
 			if strings.HasPrefix(claim, "poddy-") {
 				return fmt.Errorf("volume %q must use claim %q", volume.Name, expectedPVC)
 			}
-		case volume.HostPath != nil:
-			return fmt.Errorf("hostPath volume %q is not allowed", volume.Name)
 		case volume.Secret != nil:
-		case volume.Projected != nil:
-			return fmt.Errorf("projected volume %q is not allowed", volume.Name)
-		default:
-			return fmt.Errorf("volume %q uses an unsupported source", volume.Name)
+			name := strings.TrimSpace(volume.Secret.SecretName)
+			if name == "" {
+				return fmt.Errorf("volume %q has an empty secret name", volume.Name)
+			}
+			if allowedSecrets != nil && !containsString(allowedSecrets, name) {
+				return fmt.Errorf("volume %q uses secret %q, which is not in allowedSecrets", volume.Name, name)
+			}
 		}
 	}
 
@@ -71,6 +66,15 @@ func validateWorkspacePod(pod *corev1.Pod, expectedPVC string, allowPrivileged b
 		}
 	}
 	return nil
+}
+
+func containsString(values []string, value string) bool {
+	for _, candidate := range values {
+		if strings.TrimSpace(candidate) == value {
+			return true
+		}
+	}
+	return false
 }
 
 func validateWorkspaceContainer(container corev1.Container, volumes map[string]bool, allowPrivileged bool) error {

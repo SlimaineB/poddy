@@ -1108,7 +1108,7 @@ function linkValue(workspace, key) {
     case "sshPort":
       return state.config.sshPort || "2222";
     case "user":
-      return "dev";
+      return workspace.workspaceUser || "dev";
     case "template":
       return workspace.template || "";
     case "image":

@@ -122,27 +122,30 @@ func (s *Server) gateway(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "port-forward: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if err := s.Local.WriteSSHConfig(name, port); err != nil {
+	if err := s.Local.WriteSSHConfig(name, port, workspace.WorkspaceUser); err != nil {
 		http.Error(w, "ssh config: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if err := s.Local.WriteWindowsSSHConfig(name, port); err != nil {
+	if err := s.Local.WriteWindowsSSHConfig(name, port, workspace.WorkspaceUser); err != nil {
 		http.Error(w, "windows ssh config: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"url": gatewayURL(local.Alias(name), workspace.WorkspacePath)})
+	writeJSON(w, http.StatusOK, map[string]string{"url": gatewayURL(local.Alias(name), workspace.WorkspacePath, workspace.WorkspaceUser)})
 }
 
-func gatewayURL(alias, workspacePath string) string {
+func gatewayURL(alias, workspacePath, workspaceUser string) string {
 	if strings.TrimSpace(workspacePath) == "" {
 		workspacePath = k8s.WorkspacePath
+	}
+	if strings.TrimSpace(workspaceUser) == "" {
+		workspaceUser = "dev"
 	}
 
 	params := url.Values{}
 	params.Set("type", "ssh")
 	params.Set("host", alias)
 	params.Set("port", "22")
-	params.Set("user", "dev")
+	params.Set("user", workspaceUser)
 	params.Set("projectPath", workspacePath)
 	return "jetbrains-gateway://connect#" + params.Encode()
 }
@@ -196,11 +199,11 @@ func (s *Server) launchLocalEditor(w http.ResponseWriter, r *http.Request, edito
 		http.Error(w, "port-forward: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if err := s.Local.WriteSSHConfig(name, port); err != nil {
+	if err := s.Local.WriteSSHConfig(name, port, workspace.WorkspaceUser); err != nil {
 		http.Error(w, "ssh config: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if err := s.Local.WriteWindowsSSHConfig(name, port); err != nil {
+	if err := s.Local.WriteWindowsSSHConfig(name, port, workspace.WorkspaceUser); err != nil {
 		http.Error(w, "windows ssh config: "+err.Error(), http.StatusInternalServerError)
 		return
 	}

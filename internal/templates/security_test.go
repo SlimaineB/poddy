@@ -22,12 +22,6 @@ func TestApplyDefaultsRejectsUnsafePods(t *testing.T) {
 		"hostIPC": `
   hostIPC: true
 `,
-		"serviceAccount": `
-  serviceAccountName: default
-`,
-		"automountToken": `
-  automountServiceAccountToken: true
-`,
 		"priorityClass": `
   priorityClassName: system-node-critical
 `,
@@ -41,20 +35,6 @@ func TestApplyDefaultsRejectsUnsafePods(t *testing.T) {
   securityContext:
     seccompProfile:
       type: Unconfined
-`,
-		"hostPath": `
-  volumes:
-    - name: host
-      hostPath:
-        path: /
-`,
-		"projectedVolume": `
-  volumes:
-    - name: projected
-      projected:
-        sources:
-          - serviceAccountToken:
-              path: token
 `,
 		"crossTenantPVC": `
   volumes:
@@ -149,6 +129,65 @@ spec:
 	}
 }
 
+func TestApplyDefaultsAllowsArbitraryVolumeSources(t *testing.T) {
+	raw := []byte(`
+apiVersion: v1
+kind: Pod
+spec:
+  containers:
+    - name: workspace
+      volumeMounts:
+        - name: host
+          mountPath: /var/lib/host
+        - name: projected
+          mountPath: /var/run/projected
+        - name: nfs
+          mountPath: /mnt/nfs
+        - name: csi
+          mountPath: /mnt/csi
+  volumes:
+    - name: host
+      hostPath:
+        path: /var/lib/poddy
+    - name: projected
+      projected:
+        sources:
+          - secret:
+              name: workspace-secret
+    - name: nfs
+      nfs:
+        server: nfs.example.com
+        path: /data
+    - name: csi
+      csi:
+        driver: efs.csi.aws.com
+        volumeHandle: fs-1234567890
+`)
+	if _, err := ApplyDefaults(raw, testData()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestApplyDefaultsAllowsServiceAccountAndToken(t *testing.T) {
+	raw := []byte(`
+apiVersion: v1
+kind: Pod
+spec:
+  serviceAccountName: workspace-irsa
+  automountServiceAccountToken: true
+`)
+	pod, err := ApplyDefaults(raw, testData())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pod.Spec.ServiceAccountName != "workspace-irsa" {
+		t.Fatalf("serviceAccountName = %q", pod.Spec.ServiceAccountName)
+	}
+	if pod.Spec.AutomountServiceAccountToken == nil || !*pod.Spec.AutomountServiceAccountToken {
+		t.Fatal("automountServiceAccountToken = false")
+	}
+}
+
 func TestApplyDefaultsAllowsSecretAndCustomPVC(t *testing.T) {
 	raw := []byte(`
 apiVersion: v1
@@ -171,6 +210,36 @@ spec:
 `)
 	if _, err := ApplyDefaults(raw, testData()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestApplyDefaultsEnforcesSecretAllowlist(t *testing.T) {
+	raw := []byte(`
+apiVersion: v1
+kind: Pod
+spec:
+  containers:
+    - name: workspace
+      volumeMounts:
+        - name: secret
+          mountPath: /secrets/token
+  volumes:
+    - name: secret
+      secret:
+        secretName: workspace-secret
+`)
+	data := testData()
+	data.AllowedSecrets = []string{"other-secret"}
+	if _, err := ApplyDefaults(raw, data); err == nil || !strings.Contains(err.Error(), "not in allowedSecrets") {
+		t.Fatalf("expected secret allowlist rejection, got %v", err)
+	}
+	data.AllowedSecrets = []string{"workspace-secret"}
+	if _, err := ApplyDefaults(raw, data); err != nil {
+		t.Fatal(err)
+	}
+	data.AllowedSecrets = []string{}
+	if _, err := ApplyDefaults(raw, data); err == nil {
+		t.Fatal("empty allowlist must deny all secret volumes")
 	}
 }
 
