@@ -137,7 +137,7 @@ jobs:
             --set-string 'database.url=postgres://ci:ci@localhost:5432/poddy?sslmode=disable' \
             --set ssh.publicHost=localhost \
             --set-string 'ssh.authorizedKeys[0]=ssh-ed25519 AAAA ci@example.invalid' \
-            | grep -A2 'name: PODDY_SSH_CERT_TTL' | grep -q 'value: 12h'
+            | grep -A2 'name: PODDY_SSH_CERT_TTL' | grep -Eq 'value: "?12h"?'
 
       - name: Render split variants
         run: |
