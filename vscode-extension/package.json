@@ -30,7 +30,7 @@
     "package": "vsce package"
   },
   "devDependencies": {
-    "@vscode/vsce": "^4.1.2-0"
+    "@vscode/vsce": "^4.1.2-4"
   },
   "activationEvents": [
     "onUri"
