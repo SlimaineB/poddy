@@ -443,6 +443,105 @@ function workspaceWasteBadge(info) {
   return badge;
 }
 
+const WORKSPACE_EFFICIENCY_EXCLUDED = new Set([
+  "no-metrics",
+  "not-running",
+  "missing-workspace",
+]);
+
+function workspaceEfficiencyScore(cpu, memory) {
+  const values = [cpu, memory].filter(Number.isFinite);
+  if (!values.length) return null;
+  const scores = values.map((value) => {
+    if (value <= 0) return 0;
+    if (value < 45) return value / 45;
+    if (value <= 110) return 1;
+    if (value <= 200) return Math.max(0, 1 - (value - 110) / 90);
+    return 0;
+  });
+  const average = scores.reduce((sum, value) => sum + value, 0) / scores.length;
+  return Math.max(0, Math.min(5, Math.round(average * 5)));
+}
+
+function workspaceEfficiencyInfo(workspace) {
+  if (typeof monitoringLiveEnabled === "function" && !monitoringLiveEnabled()) return null;
+  const item = state.workspaceInsights && state.workspaceInsights[workspace.name];
+  const phase = workspace.phase || "Unknown";
+  if (!item || !Array.isArray(item.signals)) {
+    return {
+      tone: "unknown",
+      label: "No metrics",
+      icon: "leaf",
+      title: "Usage metrics are not available for this workspace yet.",
+    };
+  }
+  if (item.available === false) {
+    return {
+      tone: "unknown",
+      label: "No metrics",
+      icon: "leaf",
+      title: "Usage metrics are not available for this workspace.",
+    };
+  }
+
+  const cpu = Number(item.cpuUtilization);
+  const memory = Number(item.memoryUtilization);
+  const score = workspaceEfficiencyScore(cpu, memory);
+  if (score === null) {
+    return {
+      tone: "unknown",
+      label: "No metrics",
+      icon: "leaf",
+      title: "Usage metrics are not available for this workspace yet.",
+    };
+  }
+
+  const wasteSignals = item.signals.filter((signal) => WORKSPACE_WASTE_SIGNALS.has(signal));
+  const excludedSignals = item.signals.filter((signal) => WORKSPACE_EFFICIENCY_EXCLUDED.has(signal));
+  const parts = [];
+  if (Number.isFinite(cpu)) parts.push(`CPU ${Math.round(cpu)}%`);
+  if (Number.isFinite(memory)) parts.push(`memory ${Math.round(memory)}%`);
+  let title = `Efficiency ${score}/5 · ${parts.join(" · ")} of requests.`;
+  if (phase !== "Running") title += ` Workspace is ${phase}.`;
+  if (wasteSignals.length) {
+    title += ` Waste signals: ${wasteSignals.join(", ")}.`;
+  } else if (excludedSignals.length) {
+    title += ` ${excludedSignals.join(", ")}.`;
+  } else {
+    title += " No waste signals detected.";
+  }
+  return {
+    tone: score >= 5 ? "optimal" : score >= 3 ? "eco" : "unknown",
+    score,
+    title,
+  };
+}
+
+function workspaceEfficiencyBadge(info) {
+  const badge = document.createElement("span");
+  badge.className = `badge efficiency tone-${info.tone}`;
+  if (Number.isFinite(info.score)) {
+    const leaves = document.createElement("span");
+    leaves.className = "efficiency-leaves";
+    for (let i = 0; i < 5; i += 1) {
+      const leaf = document.createElement("span");
+      leaf.className = `efficiency-leaf ${i < info.score ? "filled" : "unfilled"}`;
+      leaf.innerHTML = icon("leaf");
+      leaves.append(leaf);
+    }
+    const value = document.createElement("span");
+    value.className = "efficiency-value";
+    value.textContent = `${info.score}/5`;
+    badge.append(leaves, value);
+    badge.setAttribute("aria-label", `Efficiency ${info.score} out of 5`);
+  } else {
+    badge.innerHTML = `${icon(info.icon)}<span></span>`;
+    badge.querySelector("span").textContent = info.label;
+  }
+  badge.title = info.title;
+  return badge;
+}
+
 function renderCard(workspace) {
   const card = document.createElement("article");
   card.className = `card card-${statusClass(workspace.phase) || "unknown"}`;
@@ -553,6 +652,8 @@ function renderCard(workspace) {
   }
 
   if (waste) metaRow.append(workspaceWasteBadge(waste));
+  const efficiency = workspaceEfficiencyInfo(workspace);
+  if (efficiency) metaRow.append(workspaceEfficiencyBadge(efficiency));
 
   meta.append(metaRow);
   if (workspace.createdAt) {
@@ -707,7 +808,18 @@ function workspaceOpenControl(workspace, running) {
   return wrap;
 }
 
-function renderWorkspaceActions(workspace) {
+function workspaceQuickAction(label, iconName, onSelect) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "icon-button workspace-quick-action";
+  button.title = label;
+  button.setAttribute("aria-label", label);
+  button.innerHTML = icon(iconName);
+  button.addEventListener("click", onSelect);
+  return button;
+}
+
+function renderWorkspaceActions(workspace, { details = true, logs = true } = {}) {
   const actions = document.createElement("div");
   actions.className = "workspace-action-bar";
   const stopped = workspace.phase === "Stopped";
@@ -733,9 +845,14 @@ function renderWorkspaceActions(workspace) {
     if (open) actions.append(open);
   }
 
-  const overflow = [
-    { label: "Details", icon: "info", onSelect: () => showDetails(workspace) },
-  ];
+  if (details) {
+    actions.append(workspaceQuickAction("Details", "info", () => showDetails(workspace)));
+  }
+  if (logs) {
+    actions.append(workspaceQuickAction("Logs", "activity", () => showDetails(workspace, { tab: "logs" })));
+  }
+
+  const overflow = [];
   if (stopped && canManage) {
     overflow.push({ label: "Start", icon: "play", onSelect: () => runWorkspaceAction(workspace, "start") });
   }
@@ -751,7 +868,7 @@ function renderWorkspaceActions(workspace) {
       { label: "Delete workspace", icon: "trash", danger: true, onSelect: () => confirmDelete(workspace) },
     );
   }
-  actions.append(actionMenuOverflow(overflow));
+  if (overflow.length) actions.append(actionMenuOverflow(overflow));
 
   return actions;
 }
@@ -870,6 +987,8 @@ function renderWorkspaceRow(workspace) {
   nameWrap.append(nameMark, nameButton);
   const waste = workspaceWasteInfo(workspace);
   if (waste) nameWrap.append(workspaceWasteBadge(waste));
+  const efficiency = workspaceEfficiencyInfo(workspace);
+  if (efficiency) nameWrap.append(workspaceEfficiencyBadge(efficiency));
   nameCell.append(nameWrap);
 
   const statusCell = document.createElement("td");
@@ -1165,7 +1284,7 @@ function syncDetailTabs() {
   applyDetailTab(state.detailTab || "overview");
 }
 
-async function showDetails(workspace) {
+async function showDetails(workspace, { tab = "overview" } = {}) {
   state.detailWorkspace = workspace;
   state.manifests = null;
   state.manifestTab = "pod";
@@ -1178,9 +1297,9 @@ async function showDetails(workspace) {
   els.detailLogsBody.replaceChildren();
   els.detailManifests.hidden = !(state.me && state.me.isAdmin);
   if (!els.detailManifests.hidden) setManifestsMessage("Loading manifests...");
-  state.detailTab = "overview";
+  state.detailTab = tab;
   syncDetailTabs();
-  setDetailTab("overview");
+  setDetailTab(tab);
   els.detailPortsBody.replaceChildren();
   els.detailPortInput.value = "";
   if (typeof resetWorkspaceMonitoring === "function") resetWorkspaceMonitoring();
@@ -1227,8 +1346,10 @@ function renderDetailHeader(workspace) {
   els.detailStatus.append(badge);
   const waste = workspaceWasteInfo(workspace);
   if (waste) els.detailStatus.append(workspaceWasteBadge(waste));
+  const efficiency = workspaceEfficiencyInfo(workspace);
+  if (efficiency) els.detailStatus.append(workspaceEfficiencyBadge(efficiency));
 
-  const actions = renderWorkspaceActions(workspace);
+  const actions = renderWorkspaceActions(workspace, { details: false, logs: false });
   actions.classList.add("detail-action-list");
   els.detailActions.replaceChildren(actions);
 }

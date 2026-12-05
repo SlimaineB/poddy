@@ -552,6 +552,7 @@ Every surface has an independent switch:
 | Live metrics | `PODDY_MONITORING_LIVE` | `monitoring.live` | `true` |
 | Prometheus history | `PODDY_MONITORING_HISTORY` | `monitoring.history` | `true` |
 | Admin global view | `PODDY_MONITORING_GLOBAL` | `monitoring.global` | `true` |
+| Waste thresholds ConfigMap | `PODDY_MONITORING_CONFIGMAP` | `monitoring.configMap` | `poddy-monitoring` |
 | FinOps cost data | `PODDY_MONITORING_COSTS` | `monitoring.costs.enabled` | `false` |
 | Costs visible to users | `PODDY_MONITORING_COSTS_FOR_USERS` | `monitoring.costs.visibleToUsers` | `false` |
 | CPU price per core/hour | `PODDY_COST_CPU_CORE_HOUR` | `monitoring.costs.cpuCoreHour` | `0` |

@@ -92,19 +92,9 @@ externalAuth:
 | `optional` | If true, the workspace can start without a connection. |
 | `env` | Override the environment variable names for this template. |
 
-A required provider that is not connected blocks creation/start with HTTP `409` and a structured response:
+A required provider that is not connected does not block workspace creation or start. The workspace receives its signed workspace token and the required provider IDs so the CLI can connect providers later. Git refreshes credentials through `GIT_ASKPASS` on every operation, and the base workspace image refreshes provider environment variables when a new shell starts, so reconnecting an account does not require restarting the workspace.
 
-```json
-{
-  "error": "connect external auth first: github",
-  "missing": ["github"],
-  "providers": [
-    {"id": "github", "displayName": "GitHub", "authenticated": false, "loginUrl": "/external-auth/github/login"}
-  ]
-}
-```
-
-The UI shows the **External accounts** notice in the create dialog and disables **Create workspace** until required accounts are connected.
+The UI shows the **External accounts** notice in the create dialog with a **Connect** action for each provider. **Create workspace** stays enabled, and the notice explains that accounts can be connected later.
 
 ## What the workspace receives
 
@@ -121,16 +111,21 @@ For each required provider, the portal sets:
 | `GIT_ASKPASS` | `/usr/local/bin/poddy-git-askpass`. |
 | `GIT_TERMINAL_PROMPT` | `0`. |
 
+The base workspace image forwards these variables to SSH sessions through `~/.ssh/environment`. New shells refresh the provider variables through the portal, so reconnecting an account is picked up without a workspace restart. Long-running processes keep the environment they started with; restart the process or run `poddy external-auth token <provider>` to obtain a fresh token.
+
 The base workspace image includes the extensible `poddy` CLI:
 
 ```bash
 poddy external-auth status                 # all required providers
 poddy external-auth login github           # start a browser/OIDC flow and wait
 poddy external-auth token github           # print a refreshed access token
+poddy external-auth env --shell            # exports for the current shell
 poddy git-askpass "Password for 'https://github.com':"
 ```
 
 `poddy external-auth login` prints a portal URL. Open it in a browser; the portal signs you in with OIDC if needed, then runs the provider OAuth2 flow. The CLI polls the portal and exits once the token is stored. Use `--print-token` for scripts, `--no-open` on headless sessions, and `--timeout` / `--interval` to tune polling. The older `poddy-external-auth` and `poddy-git-askpass` commands remain as compatibility wrappers.
+
+`poddy external-auth env --shell` prints `export` statements for every connected provider; `--json` returns the same mapping as JSON. The base workspace shell wrapper runs this at login, and `PODDY_EXTERNAL_AUTH_REFRESH=0` disables that refresh.
 
 Git uses the askpass helper automatically, so this works even after the original token expires:
 
@@ -151,6 +146,7 @@ The helper calls the portal, which refreshes the token if needed. The workspace 
 | `GET /external-auth/{id}/callback` | OAuth2 state cookie | Finish OAuth2. |
 | `POST /api/workspaces/{name}/external-auth/{id}/login` | `X-Poddy-Workspace-Token` | Start a CLI login and return a browser URL. |
 | `GET /api/workspaces/{name}/external-auth/{id}/token` | `X-Poddy-Workspace-Token` | Refreshed token JSON. |
+| `GET /api/workspaces/{name}/external-auth/env` | `X-Poddy-Workspace-Token` | Refreshed provider environment variables. |
 | `GET /api/workspaces/{name}/git-askpass?prompt=...` | `X-Poddy-Workspace-Token` | Git username or password. |
 
 The workspace endpoints reject providers that are not declared by the workspace's template.
@@ -235,10 +231,10 @@ env:
 |---------|-------|
 | **Connections** is hidden | No providers configured, or the portal cannot read its environment. |
 | `unknown external auth provider` | Template `externalAuth.id` does not match a configured `_ID`. |
-| `409 connect external auth first` | Connect the provider in **Connections**; check optional providers. |
+| Provider shows **Not connected** | Use **Connections** or `poddy external-auth login <id>`; restart the workspace to refresh static token variables. |
 | Callback fails with `redirect_uri` mismatch | Register `<portal>/external-auth/<id>/callback` exactly; set `redirectBase`. |
 | Workspace has no token | Provider is optional, or workspace was created before the connection. Restart it after connecting. |
-| Git still prompts for a password | Check `GIT_ASKPASS` and `PODDY_WORKSPACE_TOKEN` in the pod; check the portal logs. |
+| Git still prompts for a password | Check `GIT_ASKPASS` and `PODDY_WORKSPACE_TOKEN` in the pod; check the portal logs. In SSH, reconnect after a workspace restart so `~/.ssh/environment` is reloaded. |
 | Tokens stop working after a portal restart | Set a stable `PODDY_EXTERNAL_AUTH_KEY` (or Helm `externalAuth.key`/`existingSecret`). |
 | `decrypt token store` | The encryption key changed. Disconnect/reconnect providers or restore the previous key. |
 | Git host matches multiple providers | Make `_REGEX` values disjoint. |

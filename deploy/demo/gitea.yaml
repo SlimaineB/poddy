@@ -53,7 +53,7 @@ spec:
             - name: GITEA__server__DOMAIN
               value: __DEMO_HOST__
             - name: GITEA__server__ROOT_URL
-              value: http://__DEMO_HOST__:30300/
+              value: http://__DEMO_HOST__:__GITEA_PORT__/
             - name: GITEA__server__SSH_DOMAIN
               value: __DEMO_HOST__
             - name: GITEA__server__SSH_PORT
@@ -63,11 +63,23 @@ spec:
             - name: GITEA__server__START_SSH_SERVER
               value: "true"
             - name: GITEA__service__DISABLE_REGISTRATION
+              value: "false"
+            - name: GITEA__service__ALLOW_ONLY_EXTERNAL_REGISTRATION
               value: "true"
+            - name: GITEA__service__SHOW_REGISTRATION_BUTTON
+              value: "false"
             - name: GITEA__service__REQUIRE_SIGNIN_VIEW
               value: "false"
             - name: GITEA__oauth2__ENABLED
               value: "true"
+            - name: GITEA__oauth2_client__ENABLE_AUTO_REGISTRATION
+              value: "true"
+            - name: GITEA__oauth2_client__ACCOUNT_LINKING
+              value: auto
+            - name: GITEA__oauth2_client__UPDATE_AVATAR
+              value: "true"
+            - name: GITEA__oauth2_client__USERNAME
+              value: email
             - name: GITEA__security__PASSWORD_COMPLEXITY
               value: "off"
             - name: GITEA__security__MIN_PASSWORD_LENGTH

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -35,6 +36,8 @@ Workspace helpers:
   external-auth status [provider]   Show external auth connection status
   external-auth login <provider>    Reconnect an external account
   external-auth token <provider>    Print a refreshed access token
+  external-auth env [--shell|--json]
+                                    Print refreshed provider env vars
   git-askpass <prompt>              Git askpass helper using the portal
   help                              Show this help
 
@@ -74,6 +77,11 @@ type loginResponse struct {
 	ExpiresAt *time.Time `json:"expiresAt"`
 }
 
+type externalAuthEnvResponse struct {
+	Env     map[string]string `json:"env"`
+	Missing []string          `json:"missing,omitempty"`
+}
+
 type apiClient struct {
 	cfg  config
 	http *http.Client
@@ -109,7 +117,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 func runExternalAuth(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: poddy external-auth <status|login|token> [options]")
+		fmt.Fprintln(stderr, "usage: poddy external-auth <status|login|token|env> [options]")
 		return 2
 	}
 	switch args[0] {
@@ -119,6 +127,8 @@ func runExternalAuth(args []string, stdout, stderr io.Writer) int {
 		return runExternalAuthLogin(args[1:], stdout, stderr)
 	case "token":
 		return runExternalAuthToken(args[1:], stdout, stderr)
+	case "env":
+		return runExternalAuthEnv(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "poddy: unknown external-auth command %q\n", args[0])
 		return 2
@@ -328,6 +338,82 @@ func runExternalAuthToken(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+func runExternalAuthEnv(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("external-auth env", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	asShell := fs.Bool("shell", false, "print POSIX shell exports")
+	asJSON := fs.Bool("json", false, "print a JSON object")
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "usage: poddy external-auth env [--shell|--json]")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 {
+		fs.Usage()
+		return 2
+	}
+	if *asShell && *asJSON {
+		fmt.Fprintln(stderr, "poddy: choose either --shell or --json")
+		return 2
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		fmt.Fprintf(stderr, "poddy: %v\n", err)
+		return 1
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	result, err := newAPIClient(cfg).externalAuthEnv(ctx)
+	if err != nil {
+		fmt.Fprintf(stderr, "poddy: %v\n", err)
+		return 1
+	}
+	if len(result.Missing) > 0 {
+		fmt.Fprintf(stderr, "poddy: not connected: %s\n", strings.Join(result.Missing, ", "))
+	}
+	if *asJSON {
+		payload, err := json.Marshal(result)
+		if err != nil {
+			fmt.Fprintf(stderr, "poddy: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, string(payload))
+	} else {
+		names := make([]string, 0, len(result.Env))
+		for name := range result.Env {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if !validEnvName(name) {
+				continue
+			}
+			fmt.Fprintf(stdout, "export %s=%s\n", name, shellQuote(result.Env[name]))
+		}
+	}
+	if len(result.Env) == 0 && len(result.Missing) > 0 {
+		return 1
+	}
+	return 0
+}
+
+func validEnvName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r == '_':
+		case i > 0 && r >= '0' && r <= '9':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func runGitAskpass(args []string, stdout, stderr io.Writer) int {
 	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
 		fmt.Fprintln(stderr, "usage: poddy git-askpass <prompt>")
@@ -382,6 +468,12 @@ func newAPIClient(cfg config) *apiClient {
 func (c *apiClient) token(ctx context.Context, provider string) (tokenResponse, error) {
 	var out tokenResponse
 	err := c.json(ctx, http.MethodGet, c.workspacePath("external-auth", provider, "token"), nil, &out)
+	return out, err
+}
+
+func (c *apiClient) externalAuthEnv(ctx context.Context) (externalAuthEnvResponse, error) {
+	var out externalAuthEnvResponse
+	err := c.json(ctx, http.MethodGet, c.workspacePath("external-auth", "env"), nil, &out)
 	return out, err
 }
 

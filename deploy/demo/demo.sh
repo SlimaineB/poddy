@@ -33,6 +33,28 @@ secret_value() {
   kubectl -n "$NS" get secret "$1" -o jsonpath="{.data.$2}" 2>/dev/null | base64 -d
 }
 
+ensure_gitea_dex_auth() {
+  local config="/data/gitea/conf/app.ini"
+  local id
+  id="$(kubectl -n "$NS" exec deploy/gitea -- su-exec git gitea admin auth list --config "$config" 2>/dev/null | awk -v name="dex" 'NR > 1 && $2 == name { print $1; exit }')"
+  local args=(
+    --name dex
+    --provider openidConnect
+    --key gitea
+    --secret gitea-secret
+    --auto-discover-url "http://${HOST}:30556/dex/.well-known/openid-configuration"
+    --scopes openid --scopes email --scopes profile --scopes groups
+    --group-claim-name groups
+    --admin-group admins
+    --config "$config"
+  )
+  if [[ -n "$id" ]]; then
+    kubectl -n "$NS" exec deploy/gitea -- su-exec git gitea admin auth update-oauth --id "$id" "${args[@]}" >/dev/null
+  else
+    kubectl -n "$NS" exec deploy/gitea -- su-exec git gitea admin auth add-oauth "${args[@]}" >/dev/null
+  fi
+}
+
 if ! kubectl -n "$NS" get secret minio-credentials >/dev/null 2>&1; then
   kubectl -n "$NS" create secret generic minio-credentials \
     --from-literal=root-user="$MINIO_USER" \
@@ -90,7 +112,7 @@ fi
 EXTERNAL_AUTH_KEY="$(secret_value poddy-external-auth-config external-auth-key)"
 
 echo "==> Applying Dex and PostgreSQL"
-sed "s/__DEMO_HOST__/${HOST}/g" "$ROOT/deploy/demo/dex.yaml" | kubectl apply -f - >/dev/null
+sed -e "s/__DEMO_HOST__/${HOST}/g" -e "s/__PORTAL_PORT__/30081/g" -e "s/__DEX_PORT__/30556/g" -e "s/__GITEA_PORT__/30300/g" "$ROOT/deploy/demo/dex.yaml" | kubectl apply -f - >/dev/null
 kubectl apply -f "$ROOT/deploy/demo/postgres.yaml" >/dev/null
 kubectl -n "$NS" rollout restart deploy/dex >/dev/null
 kubectl -n "$NS" rollout status deploy/dex --timeout=180s
@@ -98,7 +120,7 @@ kubectl -n "$NS" rollout status statefulset/poddy-postgres --timeout=300s
 
 echo "==> Applying MinIO and Gitea"
 kubectl apply -f "$ROOT/deploy/demo/minio.yaml" >/dev/null
-sed "s/__DEMO_HOST__/${HOST}/g" "$ROOT/deploy/demo/gitea.yaml" | kubectl apply -f - >/dev/null
+sed -e "s/__DEMO_HOST__/${HOST}/g" -e "s/__GITEA_PORT__/30300/g" "$ROOT/deploy/demo/gitea.yaml" | kubectl apply -f - >/dev/null
 kubectl -n "$NS" rollout status deploy/minio --timeout=300s
 kubectl -n "$NS" rollout status deploy/gitea --timeout=300s
 
@@ -124,6 +146,8 @@ if ! kubectl -n "$NS" exec deploy/gitea -- \
     --must-change-password=false \
     --config /data/gitea/conf/app.ini >/dev/null
 fi
+
+ensure_gitea_dex_auth
 
 GITEA_API="http://${HOST}:30300/api/v1"
 EXISTING_APP_ID="$(curl -fsS -u "${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}" \

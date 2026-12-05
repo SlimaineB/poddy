@@ -83,6 +83,7 @@ async function openSSHKeys() {
     renderDotfiles();
     setFormError(els.dotfilesError, err.message || "Failed to load dotfiles.");
   }
+  await loadMyQuota();
   showView("ssh-keys");
 }
 

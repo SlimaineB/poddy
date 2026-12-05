@@ -108,9 +108,12 @@ function renderExternalAuthNotice() {
   const template = templateByName(els.templateSelect.value);
   const requirements = template && Array.isArray(template.externalAuth) ? template.externalAuth : [];
   els.externalAuthNotice.replaceChildren();
+  const enableCreate = () => {
+    if (!els.createSubmit.dataset.busy) els.createSubmit.disabled = false;
+  };
   if (!requirements.length || !state.externalAuthEnabled) {
     els.externalAuthNotice.hidden = true;
-    if (!els.createSubmit.dataset.busy) els.createSubmit.disabled = false;
+    enableCreate();
     return;
   }
 
@@ -118,16 +121,17 @@ function renderExternalAuthNotice() {
   heading.textContent = "External accounts";
   const hint = document.createElement("p");
   hint.className = "hint";
-  hint.textContent = "This template uses these accounts inside the workspace.";
+  hint.textContent = "These accounts are used inside the workspace. You can create now and connect them later; restart the workspace after connecting to inject the token variables.";
   els.externalAuthNotice.append(heading, hint);
 
-  let missing = false;
+  const missing = [];
   for (const requirement of requirements) {
     const status = externalAuthStatus(requirement.id);
     const row = document.createElement("div");
     row.className = "external-auth-row";
     const label = document.createElement("span");
-    label.textContent = status ? status.displayName || requirement.id : requirement.id;
+    const displayName = status ? status.displayName || requirement.id : requirement.id;
+    label.textContent = displayName;
     if (!requirement.optional) {
       const badge = document.createElement("span");
       badge.className = "external-auth-required";
@@ -143,19 +147,17 @@ function renderExternalAuthNotice() {
     } else {
       action.textContent = "Connect";
       action.addEventListener("click", () => connectExternalAuth(requirement.id));
-      if (!requirement.optional) missing = true;
+      if (!requirement.optional) missing.push(displayName);
     }
     row.append(label, action);
     els.externalAuthNotice.append(row);
   }
   els.externalAuthNotice.hidden = false;
-  if (missing) {
-    els.createSubmit.disabled = true;
-    const warning = document.createElement("p");
-    warning.className = "external-auth-warning";
-    warning.textContent = "Connect the required accounts before creating this workspace.";
-    els.externalAuthNotice.append(warning);
-  } else if (!els.createSubmit.dataset.busy) {
-    els.createSubmit.disabled = false;
+  enableCreate();
+  if (missing.length) {
+    const note = document.createElement("p");
+    note.className = "hint";
+    note.textContent = `Not connected: ${missing.join(", ")}. The workspace can start without them; connect later and restart to refresh static tokens.`;
+    els.externalAuthNotice.append(note);
   }
 }

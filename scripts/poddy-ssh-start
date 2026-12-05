@@ -110,6 +110,27 @@ if [ "$updated_allow_users" = false ] && ! grep -qs '^[[:space:]]*AllowUsers' /e
   printf 'AllowUsers %s\n' "$WORKSPACE_USER" > /etc/ssh/sshd_config.d/99-poddy-user.conf
 fi
 
+# sshd does not forward the container environment to SSH sessions. Export the
+# workspace variables through ~/.ssh/environment so the poddy CLI, git askpass,
+# and external-auth helpers work after an SSH login.
+updated_permit_env=false
+for conf in /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf; do
+  [ -f "$conf" ] || continue
+  if grep -q '^[[:space:]]*PermitUserEnvironment[[:space:]]' "$conf"; then
+    tmp="$conf.poddy.$$"
+    if sed 's/^[[:space:]]*PermitUserEnvironment.*/PermitUserEnvironment yes/' "$conf" >"$tmp"; then
+      mv "$tmp" "$conf"
+      updated_permit_env=true
+    else
+      rm -f "$tmp"
+    fi
+  fi
+done
+if [ "$updated_permit_env" = false ] && ! grep -qs '^[[:space:]]*PermitUserEnvironment' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null; then
+  mkdir -p /etc/ssh/sshd_config.d
+  printf 'PermitUserEnvironment yes\n' > /etc/ssh/sshd_config.d/99-poddy-env.conf
+fi
+
 # The PV can be mounted 2777 by the provisioner; sshd StrictModes rejects that.
 chmod 700 "$WORKSPACE_HOME"
 
@@ -157,6 +178,22 @@ else
 fi
 chown -R "$WORKSPACE_USER:$WORKSPACE_GID" "$WORKSPACE_HOME/.ssh"
 chmod 700 "$WORKSPACE_HOME/.ssh"
+
+install_environment() {
+  env_file="$WORKSPACE_HOME/.ssh/environment"
+  tmp="$env_file.poddy.$$"
+  : >"$tmp"
+  env | while IFS='=' read -r name value; do
+    case "$name" in
+      ""|HOME|PATH|USER|LOGNAME|SHELL|PWD|OLDPWD|SHLVL|_|TERM|HOSTNAME|PODDY_AGENT_TOKEN|SSH_*) continue ;;
+    esac
+    printf '%s=%s\n' "$name" "$value" >>"$tmp"
+  done
+  chown "$WORKSPACE_USER:$WORKSPACE_GID" "$tmp"
+  chmod 600 "$tmp"
+  mv "$tmp" "$env_file"
+}
+install_environment
 
 run_agent() {
   while :; do

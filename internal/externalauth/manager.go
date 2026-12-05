@@ -366,7 +366,7 @@ func (m *Manager) Prepare(ctx context.Context, user string, requirements []templ
 		env[providerEnvName(provider.ID)] = token.AccessToken
 	}
 	if len(missing) > 0 {
-		return nil, &AuthRequiredError{Missing: missing}
+		return env, &AuthRequiredError{Missing: missing}
 	}
 	return env, nil
 }

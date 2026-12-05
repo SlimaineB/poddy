@@ -16,6 +16,9 @@ from bs4 import BeautifulSoup
 
 STATE_FILE = Path(os.environ.get("DEMO_ENV", "/tmp/opencode/poddy-demo.env"))
 KUBECONFIG = os.environ.get("PODDY_KUBECONFIG", "/tmp/opencode/k3s.yaml")
+KUBE_CONTEXT = os.environ.get("PODDY_KUBE_CONTEXT", "")
+WORKSPACE_NAMESPACE = os.environ.get("PODDY_WORKSPACE_NAMESPACE", "poddy-workspaces")
+DEMO_REGION = os.environ.get("DEMO_REGION", "")
 WORKSPACE = os.environ.get("DEMO_WORKSPACE", "demo-ext")
 KEEP_WORKSPACE = os.environ.get("KEEP_DEMO_WORKSPACE", "0") == "1"
 
@@ -32,8 +35,13 @@ def load_env(path: Path) -> dict[str, str]:
 
 
 def kubectl(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    command = ["kubectl"]
+    if KUBECONFIG:
+        command += ["--kubeconfig", KUBECONFIG]
+    if KUBE_CONTEXT:
+        command += ["--context", KUBE_CONTEXT]
     return subprocess.run(
-        ["kubectl", "--kubeconfig", KUBECONFIG, *args],
+        [*command, *args],
         check=check,
         text=True,
         capture_output=True,
@@ -122,7 +130,7 @@ def workspace_pod(name: str) -> str:
 def exec_workspace(name: str, command: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     return kubectl(
         "-n",
-        "poddy-workspaces",
+        WORKSPACE_NAMESPACE,
         "exec",
         workspace_pod(name),
         "-c",
@@ -147,6 +155,12 @@ def main() -> int:
 
     print(f"==> Portal {portal_url}")
     print(f"==> Gitea  {gitea_url}")
+
+    gitea_login_page = requests.get(f"{gitea_url}/user/login", timeout=20)
+    gitea_login_page.raise_for_status()
+    if "Sign in with dex" not in gitea_login_page.text:
+        raise RuntimeError("Gitea login page does not expose the Dex authentication source")
+    print("[ok] Gitea login page exposes Dex SSO")
 
     status = portal.get(f"{portal_url}/api/external-auth", params={"ids": "gitea"}, timeout=20)
     status.raise_for_status()
@@ -196,7 +210,7 @@ def main() -> int:
         while time.time() < deadline:
             workspace_gone = portal.get(f"{portal_url}/api/workspaces/{name}", timeout=20).status_code == 404
             pvc_gone = kubectl(
-                "-n", "poddy-workspaces", "get", "pvc", f"poddy-{name}", check=False
+                "-n", WORKSPACE_NAMESPACE, "get", "pvc", f"poddy-{name}", check=False
             ).returncode != 0
             if workspace_gone and pvc_gone:
                 break
@@ -209,6 +223,7 @@ def main() -> int:
         json={
             "name": WORKSPACE,
             "template": "gitea",
+            **({"region": DEMO_REGION} if DEMO_REGION else {}),
             "parameters": {
                 "cpu": "250m",
                 "memory": "512Mi",
@@ -227,7 +242,7 @@ def main() -> int:
 
     env_names = kubectl(
         "-n",
-        "poddy-workspaces",
+        WORKSPACE_NAMESPACE,
         "get",
         "statefulset",
         f"poddy-{workspace}",
@@ -241,7 +256,7 @@ def main() -> int:
 
     workspace_token = kubectl(
         "-n",
-        "poddy-workspaces",
+        WORKSPACE_NAMESPACE,
         "get",
         "statefulset",
         f"poddy-{workspace}",

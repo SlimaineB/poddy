@@ -238,7 +238,15 @@ func Run(ctx context.Context, args []string) error {
 	}
 	if externalAuth != nil {
 		manager.ExternalAuth = func(ctx context.Context, owner, _ string, _ string, requirements []templates.ExternalAuth) (map[string]string, error) {
-			return externalAuth.Prepare(ctx, strings.ToLower(strings.TrimSpace(owner)), requirements)
+			env, err := externalAuth.Prepare(ctx, strings.ToLower(strings.TrimSpace(owner)), requirements)
+			if err != nil {
+				var required *externalauth.AuthRequiredError
+				if errors.As(err, &required) {
+					return env, nil
+				}
+				return nil, err
+			}
+			return env, nil
 		}
 		manager.ExternalAuthToken = externalAuth.SignWorkspace
 	}
@@ -527,6 +535,13 @@ func Run(ctx context.Context, args []string) error {
 		log.Printf("volume backups enabled (S3 bucket %s)", cfg.BackupS3Bucket)
 	}
 
+	wasteThresholdStore := monitoring.NewWasteConfigMapStore(client, cfg.Namespace, cfg.MonitoringConfigMap)
+	wasteThresholds, err := wasteThresholdStore.Load(ctx)
+	if err != nil {
+		log.Printf("monitoring waste thresholds: %v", err)
+		wasteThresholds = monitoring.DefaultWasteThresholds()
+	}
+
 	var liveMetrics *monitoring.Provider
 	if cfg.MonitoringEnabled && cfg.MonitoringLive {
 		liveMetrics, err = monitoring.NewProvider(restConfig, cfg.Namespace, 0)
@@ -575,21 +590,23 @@ func Run(ctx context.Context, args []string) error {
 	}
 
 	srv := &server.Server{
-		Workspaces:         manager,
-		Backups:            backups,
-		RBAC:               rbacStore,
-		Users:              userStore,
-		Shares:             shareStore,
-		Environment:        environmentStore,
-		Dotfiles:           dotfilesStore,
-		GlobalDotfiles:     globalDotfiles,
-		Metadata:           metadataStore,
-		Access:             accessStore,
-		Quota:              quotaStore,
-		Metrics:            appMetrics,
-		LiveMetrics:        liveMetrics,
-		Prometheus:         prometheusClient,
-		DefaultIdleTimeout: cfg.IdleTimeout,
+		Workspaces:          manager,
+		Backups:             backups,
+		RBAC:                rbacStore,
+		Users:               userStore,
+		Shares:              shareStore,
+		Environment:         environmentStore,
+		Dotfiles:            dotfilesStore,
+		GlobalDotfiles:      globalDotfiles,
+		Metadata:            metadataStore,
+		Access:              accessStore,
+		Quota:               quotaStore,
+		Metrics:             appMetrics,
+		LiveMetrics:         liveMetrics,
+		Prometheus:          prometheusClient,
+		WasteThresholds:     wasteThresholds,
+		WasteThresholdStore: wasteThresholdStore,
+		DefaultIdleTimeout:  cfg.IdleTimeout,
 		Monitoring: server.MonitoringConfig{
 			Enabled:       cfg.MonitoringEnabled,
 			Live:          cfg.MonitoringLive,

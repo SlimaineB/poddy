@@ -42,8 +42,13 @@ function mapProject(lat, lon) {
 function mapRegionCoordinates(region, summary) {
   const lat = summary && summary.lat !== undefined ? summary.lat : region.lat;
   const lon = summary && summary.lon !== undefined ? summary.lon : region.lon;
-  if (lat !== undefined && lon !== undefined && Number.isFinite(Number(lat)) && Number.isFinite(Number(lon))) {
-    return { lat: Number(lat), lon: Number(lon) };
+  const latitude = Number(lat);
+  const longitude = Number(lon);
+  const hasCoordinates = lat !== undefined && lon !== undefined
+    && Number.isFinite(latitude) && Number.isFinite(longitude)
+    && !(latitude === 0 && longitude === 0);
+  if (hasCoordinates) {
+    return { lat: latitude, lon: longitude };
   }
   const fallback = mapFallbackCoordinates[String(region.name || "").toLowerCase()] || [20, 0];
   return { lat: fallback[0], lon: fallback[1] };

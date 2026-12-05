@@ -3,7 +3,18 @@
 const finopsState = {
   request: 0,
   timer: 0,
+  thresholds: null,
+  thresholdDefaults: null,
 };
+
+const FINOPS_THRESHOLD_FIELDS = [
+  { key: "idleCpuPercent", el: "wasteIdleCPU" },
+  { key: "idleMemoryPercent", el: "wasteIdleMemory" },
+  { key: "contendedPercent", el: "wasteContended" },
+  { key: "oversizedRatio", el: "wasteOversizedRatio" },
+  { key: "oversizedCpuMinCores", el: "wasteOversizedCPUMin" },
+  { key: "oversizedMemoryMinMiB", el: "wasteOversizedMemoryMin" },
+];
 
 const FINOPS_SIGNALS = {
   "idle-cpu": { label: "Idle CPU", tone: "warning" },
@@ -60,6 +71,84 @@ function finopsIdleText(item) {
   return `${cpu} CPU · ${memory}`;
 }
 
+function fillFinOpsThresholds(thresholds) {
+  const values = thresholds || {};
+  for (const field of FINOPS_THRESHOLD_FIELDS) {
+    const input = els[field.el];
+    if (input) input.value = values[field.key] ?? "";
+  }
+}
+
+function showFinOpsThresholdsError(message) {
+  if (!els.finopsThresholdsError) return;
+  els.finopsThresholdsError.textContent = message || "";
+  els.finopsThresholdsError.hidden = !message;
+}
+
+async function loadFinOpsThresholds() {
+  if (!els.finopsThresholdsPanel || !(state.me && state.me.isAdmin)) return;
+  try {
+    const data = await api("/api/monitoring/waste-thresholds");
+    finopsState.thresholds = data.thresholds || {};
+    finopsState.thresholdDefaults = data.defaults || {};
+    fillFinOpsThresholds(finopsState.thresholds);
+    showFinOpsThresholdsError("");
+    els.finopsThresholdsPanel.hidden = false;
+  } catch {
+    els.finopsThresholdsPanel.hidden = true;
+  }
+}
+
+async function saveFinOpsThresholds(event) {
+  event.preventDefault();
+  if (!els.finopsThresholdsForm) return;
+  const thresholds = {};
+  for (const field of FINOPS_THRESHOLD_FIELDS) {
+    const input = els[field.el];
+    if (!input || String(input.value).trim() === "") {
+      showFinOpsThresholdsError("Every threshold needs a value.");
+      return;
+    }
+    const value = Number(input.value);
+    if (!Number.isFinite(value)) {
+      showFinOpsThresholdsError("Thresholds must be numbers.");
+      return;
+    }
+    thresholds[field.key] = value;
+  }
+  showFinOpsThresholdsError("");
+  const button = els.finopsThresholdsSave;
+  const label = button ? button.textContent : "";
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Saving...";
+  }
+  try {
+    const data = await api("/api/monitoring/waste-thresholds", {
+      method: "PUT",
+      body: JSON.stringify({ thresholds }),
+    });
+    finopsState.thresholds = data.thresholds || thresholds;
+    finopsState.thresholdDefaults = data.defaults || finopsState.thresholdDefaults;
+    fillFinOpsThresholds(finopsState.thresholds);
+    toast("Waste thresholds saved.", "success");
+    await loadFinOps({ silent: true });
+  } catch (err) {
+    showFinOpsThresholdsError(err.message || "Failed to save waste thresholds.");
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = label;
+    }
+  }
+}
+
+function resetFinOpsThresholds() {
+  if (!finopsState.thresholdDefaults) return;
+  fillFinOpsThresholds(finopsState.thresholdDefaults);
+  showFinOpsThresholdsError("");
+}
+
 function finopsUtilCell(usage, request, formatter, unitLabel) {
   const cell = document.createElement("td");
   const wrap = document.createElement("div");
@@ -96,7 +185,7 @@ async function openFinOps() {
   showView("finops");
   if (state.me && state.me.isAdmin) {
     try {
-      await Promise.all([refreshTeams({ paginated: true, page: 1 }), loadDirectory()]);
+      await Promise.all([refreshTeams({ paginated: true, page: 1 }), loadDirectory(), loadFinOpsThresholds()]);
     } catch {
       // Team attribution is best effort; the report still loads.
     }
@@ -153,6 +242,7 @@ function renderFinOps(report) {
   els.finopsSubtitle.textContent = report.admin
     ? "Reserved resources versus real usage across every workspace, with per-team waste for managers."
     : "What your workspaces reserve, what they actually use, and where resources are wasted.";
+  if (els.finopsThresholdsPanel && !report.admin) els.finopsThresholdsPanel.hidden = true;
 
   const bits = [];
   if (report.available) bits.push(report.source || "metrics-server");
@@ -789,3 +879,5 @@ function renderFinOpsTable(report, currency) {
 if (els.manageFinops) els.manageFinops.addEventListener("click", openFinOps);
 if (els.finopsBack) els.finopsBack.addEventListener("click", closeFinOps);
 if (els.finopsRefresh) els.finopsRefresh.addEventListener("click", () => loadFinOps());
+if (els.finopsThresholdsForm) els.finopsThresholdsForm.addEventListener("submit", saveFinOpsThresholds);
+if (els.finopsThresholdsReset) els.finopsThresholdsReset.addEventListener("click", resetFinOpsThresholds);

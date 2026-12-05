@@ -15,6 +15,7 @@ import (
 	metricsv1beta1 "k8s.io/metrics/pkg/apis/metrics/v1beta1"
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
 
+	"poddy/internal/auth"
 	"poddy/internal/k8s"
 	"poddy/internal/monitoring"
 )
@@ -264,5 +265,67 @@ func TestWorkspaceEgressEndpoint(t *testing.T) {
 	rec = request(t, s, http.MethodGet, "/api/workspaces/app/monitoring/egress?range=0s", nil)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid range status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestWasteThresholdsEndpoint(t *testing.T) {
+	s := newTestServer("")
+	s.Monitoring = MonitoringConfig{Enabled: true, Live: true, Global: true}
+	s.WasteThresholdStore = monitoring.NewWasteConfigMapStore(s.Workspaces.Client, "poddy", "poddy-monitoring")
+
+	rec := request(t, s, http.MethodGet, "/api/monitoring/waste-thresholds", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var got struct {
+		Thresholds monitoring.WasteThresholds `json:"thresholds"`
+		Defaults   monitoring.WasteThresholds `json:"defaults"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Thresholds != monitoring.DefaultWasteThresholds() || got.Defaults != monitoring.DefaultWasteThresholds() {
+		t.Fatalf("thresholds = %+v defaults = %+v", got.Thresholds, got.Defaults)
+	}
+
+	want := monitoring.WasteThresholds{
+		IdleCPUPercent:        35,
+		IdleMemoryPercent:     40,
+		ContendedPercent:      125,
+		OversizedRatio:        4,
+		OversizedCPUMinCores:  0.5,
+		OversizedMemoryMinMiB: 512,
+	}
+	rec = request(t, s, http.MethodPut, "/api/monitoring/waste-thresholds", map[string]any{"thresholds": want})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("put status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	loaded, err := s.WasteThresholdStore.Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded != want {
+		t.Fatalf("loaded = %+v, want %+v", loaded, want)
+	}
+
+	rec = request(t, s, http.MethodPut, "/api/monitoring/waste-thresholds", map[string]any{
+		"thresholds": map[string]any{"oversizedRatio": 1},
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid put status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestWasteThresholdsEndpointRequiresAdmin(t *testing.T) {
+	s := newRBACServer(t, rbacTestConfig())
+	s.Monitoring = MonitoringConfig{Enabled: true, Live: true, Global: true}
+	s.WasteThresholdStore = monitoring.NewWasteConfigMapStore(s.Workspaces.Client, "poddy", "poddy-monitoring")
+	alice := sessionFor(t, s, auth.User{Username: "alice", Email: "alice@example.com"})
+
+	if rec := requestAs(t, s, alice, http.MethodGet, "/api/monitoring/waste-thresholds", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("get status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := requestAs(t, s, alice, http.MethodPut, "/api/monitoring/waste-thresholds", map[string]any{"thresholds": monitoring.DefaultWasteThresholds()}); rec.Code != http.StatusForbidden {
+		t.Fatalf("put status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 }

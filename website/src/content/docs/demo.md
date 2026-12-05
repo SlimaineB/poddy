@@ -9,7 +9,8 @@ needed to show the parts a quick start cannot:
 - **Dex** for portal OIDC login;
 - **PostgreSQL** for control-plane state;
 - **MinIO** for workspace volume backups;
-- **Gitea** for external OAuth2 credentials and a `gitea` workspace template;
+- **Gitea** for external OAuth2 credentials and a `gitea` workspace template,
+  with optional SSO via Dex;
 - poddy with NodePorts and a complete RBAC/template example.
 
 :::danger[Demo only]
@@ -90,12 +91,17 @@ Replace `<host>` with the value printed by the script.
 |---------|-----|-------------|
 | poddy | `http://<host>:30081` | Dex users below, or the shared token in `/tmp/opencode/poddy-demo.env` |
 | Dex | `http://<host>:30556/dex` | `admin@example.com` / `admin` |
-| Gitea | `http://<host>:30300` | `poddy` / `poddy-demo` |
+| Gitea | `http://<host>:30300` | `poddy` / `poddy-demo`, or **Sign in with dex** using any Dex user |
 | MinIO console | `http://<host>:30901` | `minioadmin` / `minioadmin` |
 
 Dex also includes `dev@example.com` / `poddy`, `alice@example.com` / `alice`,
 `ops@example.com` / `ops`, and `bob`, `carol`, `dave`, `erin` with the same
 password as their username.
+
+Gitea uses Dex as an OIDC provider. On the Gitea login page, choose **Sign in
+with dex**; the first login auto-creates a Gitea account from the Dex email, and
+members of the Dex `admins` group become Gitea admins. The local `poddy` admin
+remains available as a fallback.
 
 Demo roles:
 

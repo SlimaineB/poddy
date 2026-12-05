@@ -191,9 +191,6 @@ func (m *Manager) applyExternalAuth(ctx context.Context, pod *corev1.Pod, owner,
 	if err != nil {
 		return err
 	}
-	if len(env) == 0 {
-		return nil
-	}
 	token := ""
 	if m.ExternalAuthToken != nil {
 		var tokenErr error

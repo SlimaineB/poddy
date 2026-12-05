@@ -86,10 +86,13 @@ type Server struct {
 	Metrics     *metrics.Metrics
 	Backups     *backup.Store
 
-	LiveMetrics        *monitoring.Provider
-	Prometheus         *monitoring.PrometheusClient
-	Monitoring         MonitoringConfig
-	DefaultIdleTimeout time.Duration
+	LiveMetrics         *monitoring.Provider
+	Prometheus          *monitoring.PrometheusClient
+	Monitoring          MonitoringConfig
+	WasteThresholds     monitoring.WasteThresholds
+	WasteThresholdStore monitoring.WasteThresholdStore
+	wasteThresholdsMu   sync.RWMutex
+	DefaultIdleTimeout  time.Duration
 
 	GlobalDotfiles dotfiles.Config
 
@@ -135,6 +138,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/monitoring/overview", s.monitoringOverview)
 	mux.HandleFunc("GET /api/monitoring/history", s.monitoringHistory)
 	mux.HandleFunc("GET /api/monitoring/finops", s.finOps)
+	mux.HandleFunc("GET /api/monitoring/waste-thresholds", s.wasteThresholdsConfig)
+	mux.HandleFunc("PUT /api/monitoring/waste-thresholds", s.updateWasteThresholdsConfig)
 	mux.HandleFunc("GET /api/audit", s.auditLog)
 	mux.HandleFunc("GET /api/regions", s.regionSummaries)
 	mux.HandleFunc("GET /api/templates", s.templates)
@@ -147,6 +152,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /external-auth/{id}/cli", s.externalAuthCLI)
 	mux.HandleFunc("GET /external-auth/{id}/callback", s.externalAuthCallback)
 	mux.HandleFunc("POST /api/workspaces/{name}/external-auth/{id}/login", s.workspaceExternalAuthLogin)
+	mux.HandleFunc("GET /api/workspaces/{name}/external-auth/env", s.workspaceExternalAuthEnv)
 	mux.HandleFunc("GET /api/workspaces/{name}/external-auth/{id}/token", s.workspaceExternalAuthToken)
 	mux.HandleFunc("GET /api/workspaces/{name}/git-askpass", s.workspaceGitAskpass)
 	mux.HandleFunc("PUT /api/internal/ssh-keys/{owner}", s.regionReplaceSSHKeys)

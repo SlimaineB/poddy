@@ -99,3 +99,25 @@ func hasSignal(signals []string, want string) bool {
 	}
 	return false
 }
+
+func TestComputeFinOpsWithCustomThresholds(t *testing.T) {
+	rows := []WorkspaceOverview{{
+		Name:      "dev",
+		Phase:     "Running",
+		Available: true,
+		Usage:     ResourceUsage{CPU: f64(0.3)},
+		Requests:  ResourceUsage{CPU: f64(1)},
+	}}
+
+	defaultReport := ComputeFinOps(rows, Pricing{})
+	if hasSignal(defaultReport.Workspaces[0].Signals, SignalIdleCPU) {
+		t.Fatalf("default thresholds should not flag 30%% CPU as idle: %v", defaultReport.Workspaces[0].Signals)
+	}
+
+	thresholds := DefaultWasteThresholds()
+	thresholds.IdleCPUPercent = 40
+	customReport := ComputeFinOpsWithThresholds(rows, Pricing{}, thresholds)
+	if !hasSignal(customReport.Workspaces[0].Signals, SignalIdleCPU) {
+		t.Fatalf("custom threshold should flag 30%% CPU as idle: %v", customReport.Workspaces[0].Signals)
+	}
+}

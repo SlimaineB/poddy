@@ -184,6 +184,7 @@ name (without the leading `v`) is used.
 | `monitoring.live` | `true` | Live CPU/memory from metrics-server in workspace details. |
 | `monitoring.history` | `true` | Historical charts from Prometheus. Requires `monitoring.prometheus.url`. |
 | `monitoring.global` | `true` | Admin-only portal-wide monitoring view. |
+| `monitoring.configMap` | `poddy-monitoring` | ConfigMap storing admin-editable waste thresholds. |
 | `monitoring.costs.enabled` | `false` | Enable FinOps cost data. |
 | `monitoring.costs.visibleToUsers` | `false` | Show cost data to workspace owners instead of admins only. |
 | `monitoring.costs.cpuCoreHour` | `0` | Price per CPU core per hour. `0` disables CPU cost. |

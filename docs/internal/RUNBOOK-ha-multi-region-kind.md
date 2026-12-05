@@ -1,22 +1,85 @@
-# Runbook — HA et multi-région sur kind
+# Runbook — Full experience multi-région sur kind
 
-> Dernière mise à jour : 2026-12-01
+> Dernière mise à jour : 2026-12-04
 >
-> Objectif : reproduire en local, sur un seul cluster kind, un hub HA
-> (`replicaCount: 3`) avec une région `eu`, un edge régional, et valider :
+> Ce runbook couvre deux modes :
 >
-> - le tunnel WSS sortant région → hub ;
-> - le routage des requêtes région par n'importe quel replica du hub ;
-> - le desktop/SSH cross-replica avec des tickets signés stables ;
-> - la redirection edge (browser IDE, terminaux, ports, desktop) ;
-> - la continuité après suppression d'un pod du hub.
->
-> Limite : kind sur un seul nœud ne teste pas la perte d'un nœud, ni la HA
-> PostgreSQL. Il teste les replicas applicatifs, le routage inter-pods, les
-> Leases et les Secrets partagés. Pour la perte de nœud, utiliser un kind
-> multi-nœuds ou un vrai cluster.
+> - **Full experience multi-région** : trois clusters kind séparés (`hub`,
+>   `eu`, `us`) avec Dex, PostgreSQL, MinIO, Gitea, templates et edges
+>   régionaux. C'est le mode recommandé pour tester l'expérience complète.
+> - **Variante manuelle HA mono-cluster** : l'ancien lab, conservé plus bas
+>   pour les tests de replicas, Leases et forwarding.
 
-## Modèle testé
+## Raccourci full experience
+
+Le déploiement complet tient en une commande :
+
+```bash
+make demo-multi-region
+# ou
+./deploy/demo/multi-region.sh
+```
+
+Le script est idempotent et réutilise les clusters `poddy-hub`, `poddy-eu` et
+`poddy-us` s'ils existent. Il construit et charge `poddy:local`, crée les
+Secrets, déploie Dex/PostgreSQL/MinIO/Gitea sur le hub, crée l'application
+OAuth2 Gitea, installe metrics-server dans les trois clusters pour les métriques
+live/FinOps, installe les templates et les releases Helm, puis vérifie
+`/readyz` et les tunnels des deux régions.
+
+Overrides utiles :
+
+```bash
+SKIP_BUILD=1 ./deploy/demo/multi-region.sh
+DEMO_HOST=192.168.1.50 ./deploy/demo/multi-region.sh
+CREATE_WORKSPACES=1 ./deploy/demo/multi-region.sh
+RECREATE=1 ./deploy/demo/multi-region.sh
+CLEANUP=1 DELETE_CLUSTERS=1 ./deploy/demo/multi-region.sh
+METRICS_SERVER_VERSION=v0.9.1 ./deploy/demo/multi-region.sh
+```
+
+Détails et identifiants : `deploy/demo/README.md`.
+
+## Modèle full experience
+
+```text
+browser ──► hub kind :30080 ──► poddy-system
+                                  ├─ Dex :31556 (kind → 30556)
+                                  ├─ Gitea :31300 (kind → 30300)
+                                  ├─ MinIO :31900/:31901 (kind → 30900/30901)
+                                  └─ PostgreSQL
+
+region eu (kind) :30082 ──► poddy-eu ──► poddy-eu-workspaces
+region us (kind) :30084 ──► poddy-us ──► poddy-us-workspaces
+```
+
+Le hub kind est créé avec des mappings de ports hôte pour le portail, SSH, Dex,
+Gitea et MinIO. Les ports `31556`, `31300`, `31900`, `31901` et `31223` évitent
+un conflit avec un cluster k3s existant qui possède déjà les NodePorts par
+défaut ; les surcharger via `DEX_PORT`, `GITEA_PORT`, `MINIO_PORT`,
+`MINIO_CONSOLE_PORT`, `SSH_PORT` si besoin. Les régions activent aussi les
+backups S3 vers MinIO et autorisent l'egress workspace vers l'IP du hub dans
+leur NetworkPolicy.
+
+Dex est aussi configuré comme source OIDC de Gitea (source `dex`). La page de
+login Gitea propose donc **Sign in with dex** ; le premier login crée le compte
+Gitea à partir de l'email Dex, et le groupe Dex `admins` donne le rôle admin
+Gitea. L'admin local `poddy` reste disponible comme fallback.
+
+Le hub garde l'authentification OIDC, le RBAC, la liste des workspaces, les
+tickets desktop/SSH et les credentials external-auth. Les régions gardent les
+StatefulSets, PVC, l'agent broker, le proxy terminal/IDE/ports et leur tunnel
+WSS sortant vers le hub. Les edges régionaux sont optionnels : sans `edgeUrl`,
+tout passe par le tunnel hub → région.
+
+## Variante manuelle HA mono-cluster
+
+Les sections suivantes décrivent l'ancien lab sur un seul cluster kind, avec un
+hub HA (`replicaCount: 3`) et une région `eu`. Elles restent utiles pour tester
+le routage cross-replica et la perte d'un pod, mais ne représentent pas le
+déploiement full experience ci-dessus.
+
+### Modèle mono-cluster
 
 ```text
 browser ──► hub Service :30080 ──► un portal replica
@@ -34,10 +97,10 @@ browser ──► edge eu :30082 ──► region manager eu ──► workspace
             (ticket signé court, pas de relais hub)
 ```
 
-Le hub garde l'authentification, le RBAC, la liste des workspaces et les
-tickets. La région garde les StatefulSets, PVC, l'agent broker, le proxy
-terminal/IDE/ports et le tunnel. L'edge régional est optionnel : sans
-`edgeUrl`, tout passe par le tunnel hub → région.
+Limite : kind sur un seul nœud ne teste pas la perte d'un nœud, ni la HA
+PostgreSQL. Il teste les replicas applicatifs, le routage inter-pods, les
+Leases et les Secrets partagés. Pour la perte de nœud, utiliser un kind
+multi-nœuds ou un vrai cluster.
 
 ## Prérequis
 

@@ -8,7 +8,7 @@ metadata:
     app.kubernetes.io/part-of: poddy-demo
 data:
   config.yaml: |
-    issuer: http://__DEMO_HOST__:30556/dex
+    issuer: http://__DEMO_HOST__:__DEX_PORT__/dex
 
     storage:
       type: memory
@@ -24,7 +24,12 @@ data:
         name: poddy
         secret: poddy-secret
         redirectURIs:
-          - http://__DEMO_HOST__:30081/oidc/callback
+          - http://__DEMO_HOST__:__PORTAL_PORT__/oidc/callback
+      - id: gitea
+        name: Gitea
+        secret: gitea-secret
+        redirectURIs:
+          - http://__DEMO_HOST__:__GITEA_PORT__/user/oauth2/dex/callback
 
     enablePasswordDB: true
     staticPasswords:

@@ -352,11 +352,12 @@ without an owner remain open to admins.
 
 ## External authentication
 
-### A workspace cannot be created because a provider is required
+### A workspace was created without a provider token
 
-Connect the provider in **Connections** first. Required providers return HTTP
-`409` until the user has a stored token. Optional providers do not block
-creation.
+Creation is not blocked when a required provider is not connected. Connect the
+provider in **Connections** or with `poddy external-auth login <id>`, then
+restart the workspace so static token variables such as `GITEA_TOKEN` are
+injected. The workspace CLI and Git askpass can fetch tokens without a restart.
 
 ### The OAuth callback fails
 

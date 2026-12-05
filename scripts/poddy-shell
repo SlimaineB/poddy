@@ -7,6 +7,18 @@ if [ -w /proc/self/oom_score_adj ]; then
   printf '%s\n' 1000 > /proc/self/oom_score_adj 2>/dev/null || true
 fi
 
+# Refresh provider credentials at shell startup so reconnecting an external
+# account does not require restarting the workspace. Git already refreshes via
+# GIT_ASKPASS; this updates the environment for new shells and their children.
+if [ "${PODDY_EXTERNAL_AUTH_REFRESH:-1}" != "0" ] && [ -n "${PODDY_WORKSPACE_TOKEN:-}" ] && command -v poddy >/dev/null 2>&1; then
+  if command -v timeout >/dev/null 2>&1; then
+    refreshed=$(timeout 3 poddy external-auth env --shell 2>/dev/null) || refreshed=
+  else
+    refreshed=$(poddy external-auth env --shell 2>/dev/null) || refreshed=
+  fi
+  [ -n "$refreshed" ] && eval "$refreshed"
+fi
+
 shell=
 for file in /etc/poddy/user-shell /run/poddy/user-shell; do
   if [ -r "$file" ]; then

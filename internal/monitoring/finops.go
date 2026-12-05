@@ -101,16 +101,24 @@ type FinOpsReport struct {
 	Workspaces  []FinOpsWorkspace `json:"workspaces"`
 }
 
-// ComputeFinOps turns live monitoring rows into a waste and cost report. When
-// pricing is not configured only resource waste is computed.
+// ComputeFinOps turns live monitoring rows into a waste and cost report using
+// the built-in thresholds. When pricing is not configured only resource waste
+// is computed.
 func ComputeFinOps(rows []WorkspaceOverview, pricing Pricing) FinOpsReport {
+	return ComputeFinOpsWithThresholds(rows, pricing, DefaultWasteThresholds())
+}
+
+// ComputeFinOpsWithThresholds is ComputeFinOps with portal-configured waste
+// thresholds.
+func ComputeFinOpsWithThresholds(rows []WorkspaceOverview, pricing Pricing, thresholds WasteThresholds) FinOpsReport {
+	thresholds = thresholds.Normalize()
 	report := FinOpsReport{
 		Pricing:    pricing,
 		Workspaces: make([]FinOpsWorkspace, 0, len(rows)),
 	}
 	costed := pricing.Configured()
 	for _, row := range rows {
-		item := computeFinOpsWorkspace(row, pricing, costed)
+		item := computeFinOpsWorkspace(row, pricing, costed, thresholds)
 		report.Workspaces = append(report.Workspaces, item)
 
 		report.Totals.Workspaces++
@@ -180,7 +188,7 @@ func ComputeFinOps(rows []WorkspaceOverview, pricing Pricing) FinOpsReport {
 	return report
 }
 
-func computeFinOpsWorkspace(row WorkspaceOverview, pricing Pricing, costed bool) FinOpsWorkspace {
+func computeFinOpsWorkspace(row WorkspaceOverview, pricing Pricing, costed bool, thresholds WasteThresholds) FinOpsWorkspace {
 	item := FinOpsWorkspace{
 		Name:         row.Name,
 		Template:     row.Template,
@@ -226,13 +234,13 @@ func computeFinOpsWorkspace(row WorkspaceOverview, pricing Pricing, costed bool)
 	if cpuRequest != nil && cpuUsage != nil && *cpuRequest > 0 {
 		util := *cpuUsage / *cpuRequest
 		item.CPUUtilization = roundedPtr(util * 100)
-		if util <= 0.20 {
+		if util <= thresholds.IdleCPUPercent/100 {
 			signals = append(signals, SignalIdleCPU)
 		}
-		if *cpuUsage > *cpuRequest*1.10 {
+		if *cpuUsage > *cpuRequest*(thresholds.ContendedPercent/100) {
 			signals = append(signals, SignalContended)
 		}
-		if *cpuRequest >= *cpuUsage*3 && *cpuRequest-*cpuUsage >= 0.25 {
+		if *cpuRequest >= *cpuUsage*thresholds.OversizedRatio && *cpuRequest-*cpuUsage >= thresholds.OversizedCPUMinCores {
 			signals = append(signals, SignalOversized)
 		}
 		idle := math.Max(0, *cpuRequest-*cpuUsage)
@@ -242,13 +250,13 @@ func computeFinOpsWorkspace(row WorkspaceOverview, pricing Pricing, costed bool)
 	if memRequest != nil && memUsage != nil && *memRequest > 0 {
 		util := float64(*memUsage) / float64(*memRequest)
 		item.MemoryUtilization = roundedPtr(util * 100)
-		if util <= 0.25 {
+		if util <= thresholds.IdleMemoryPercent/100 {
 			signals = append(signals, SignalIdleMemory)
 		}
-		if *memUsage > int64(float64(*memRequest)*1.10) {
+		if *memUsage > int64(float64(*memRequest)*(thresholds.ContendedPercent/100)) {
 			signals = append(signals, SignalContended)
 		}
-		if float64(*memRequest) >= float64(*memUsage)*3 && float64(*memRequest-*memUsage) >= 256*mib {
+		if float64(*memRequest) >= float64(*memUsage)*thresholds.OversizedRatio && float64(*memRequest-*memUsage) >= thresholds.OversizedMemoryMinMiB*mib {
 			signals = append(signals, SignalOversized)
 		}
 		idle := *memRequest - *memUsage

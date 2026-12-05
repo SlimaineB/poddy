@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"poddy/internal/auth"
+	"poddy/internal/externalauth"
 	"poddy/internal/k8s"
 	"poddy/internal/region"
 	"poddy/internal/templates"
@@ -186,15 +187,18 @@ func (s *Server) syncWorkspaceSSHKeys(ctx context.Context, name string) {
 }
 
 func regionConfigInfo(cfg region.Config, sshHost, sshPort string) map[string]any {
-	return map[string]any{
+	info := map[string]any{
 		"name":        cfg.Name,
 		"displayName": cfg.DisplayName,
 		"default":     cfg.Default,
 		"sshHost":     sshHost,
 		"sshPort":     sshPort,
-		"lat":         cfg.Lat,
-		"lon":         cfg.Lon,
 	}
+	if cfg.Lat != 0 || cfg.Lon != 0 {
+		info["lat"] = cfg.Lat
+		info["lon"] = cfg.Lon
+	}
+	return info
 }
 
 func (s *Server) regionSummaries(w http.ResponseWriter, r *http.Request) {
@@ -231,7 +235,10 @@ func (s *Server) prepareRemoteCreate(r *http.Request, req *k8s.CreateRequest, te
 	}
 	env, err := s.ExternalAuth.Prepare(r.Context(), strings.ToLower(strings.TrimSpace(req.Owner)), tmpl.ExternalAuth)
 	if err != nil {
-		return err
+		var required *externalauth.AuthRequiredError
+		if !errors.As(err, &required) {
+			return err
+		}
 	}
 	token, err := s.ExternalAuth.SignWorkspace(req.Name, req.Owner)
 	if err != nil {
@@ -314,8 +321,11 @@ func (s *Server) regionExternalAuth(w http.ResponseWriter, r *http.Request) {
 	}
 	env, err := s.ExternalAuth.Prepare(r.Context(), strings.ToLower(strings.TrimSpace(req.Owner)), req.Requirements)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusConflict)
-		return
+		var required *externalauth.AuthRequiredError
+		if !errors.As(err, &required) {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
 	}
 	token, err := s.ExternalAuth.SignWorkspace(req.Workspace, req.Owner)
 	if err != nil {

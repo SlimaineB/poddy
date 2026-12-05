@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,24 +21,20 @@ func TestExternalAuthEndToEnd(t *testing.T) {
 	s, provider := newExternalAuthTestServer(t)
 	session := sessionFor(t, s, auth.User{Subject: "sub-1", Username: "alice", Email: "alice@example.com"})
 
-	rec := requestAs(t, s, session, http.MethodPost, "/api/workspaces", map[string]string{"name": "alice-extws", "template": "ext"})
-	if rec.Code != http.StatusConflict {
+	rec := requestAs(t, s, session, http.MethodPost, "/api/workspaces", map[string]string{"name": "alice-extws-unconnected", "template": "ext"})
+	if rec.Code != http.StatusCreated {
 		t.Fatalf("create without connection: status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	var conflict struct {
-		Missing   []string `json:"missing"`
-		Providers []struct {
-			ID string `json:"id"`
-		} `json:"providers"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &conflict); err != nil {
+	unconnectedPod, err := s.Workspaces.Get(context.Background(), "alice-extws-unconnected")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if len(conflict.Missing) != 1 || conflict.Missing[0] != "mock" {
-		t.Fatalf("missing = %+v", conflict.Missing)
+	unconnectedEnv := envMap(unconnectedPod)
+	if _, ok := unconnectedEnv["MOCK_TOKEN"]; ok {
+		t.Fatalf("unconnected workspace received external auth env: %+v", unconnectedEnv)
 	}
-	if len(conflict.Providers) != 1 || conflict.Providers[0].ID != "mock" {
-		t.Fatalf("providers = %+v", conflict.Providers)
+	if unconnectedEnv["PODDY_EXTERNAL_AUTH_IDS"] != "mock" || unconnectedEnv["PODDY_WORKSPACE_TOKEN"] == "" {
+		t.Fatalf("unconnected workspace missing dynamic auth env: %+v", unconnectedEnv)
 	}
 
 	rec = requestAs(t, s, session, http.MethodGet, "/api/external-auth?ids=mock", nil)
@@ -122,6 +119,27 @@ func TestExternalAuthEndToEnd(t *testing.T) {
 	}
 	if tokenBody.AccessToken != "ext-access" {
 		t.Fatalf("token = %+v", tokenBody)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/workspaces/alice-extws/external-auth/env", nil)
+	req.Header.Set(workspaceAuthHeader, workspaceToken)
+	envRec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(envRec, req)
+	if envRec.Code != http.StatusOK {
+		t.Fatalf("env status = %d, body = %s", envRec.Code, envRec.Body.String())
+	}
+	var envBody struct {
+		Env     map[string]string `json:"env"`
+		Missing []string          `json:"missing"`
+	}
+	if err := json.Unmarshal(envRec.Body.Bytes(), &envBody); err != nil {
+		t.Fatal(err)
+	}
+	if envBody.Env["MOCK_TOKEN"] != "ext-access" || envBody.Env["PODDY_EXTERNAL_AUTH_MOCK_TOKEN"] != "ext-access" {
+		t.Fatalf("env = %+v", envBody)
+	}
+	if len(envBody.Missing) != 0 {
+		t.Fatalf("missing = %+v", envBody.Missing)
 	}
 
 	for prompt, want := range map[string]string{
@@ -291,7 +309,15 @@ spec:
 	s.ExternalAuthURL = "http://portal.example"
 	s.ExternalAuthRedirectBase = "http://portal.example"
 	s.Workspaces.ExternalAuth = func(ctx context.Context, owner, workspace, portalURL string, requirements []templates.ExternalAuth) (map[string]string, error) {
-		return manager.Prepare(ctx, owner, requirements)
+		env, err := manager.Prepare(ctx, owner, requirements)
+		if err != nil {
+			var required *externalauth.AuthRequiredError
+			if errors.As(err, &required) {
+				return env, nil
+			}
+			return nil, err
+		}
+		return env, nil
 	}
 	s.Workspaces.ExternalAuthToken = manager.SignWorkspace
 	return s, provider

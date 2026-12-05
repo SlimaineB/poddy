@@ -38,6 +38,35 @@ func TestExternalAuthToken(t *testing.T) {
 	}
 }
 
+func TestExternalAuthEnv(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Poddy-Workspace-Token") != "ws-token" {
+			http.Error(w, "missing workspace token", http.StatusUnauthorized)
+			return
+		}
+		if r.Method != http.MethodGet || r.URL.Path != "/api/workspaces/ws/external-auth/env" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"env": map[string]string{
+				"MOCK_TOKEN":                     "secret",
+				"PODDY_EXTERNAL_AUTH_MOCK_TOKEN": "secret",
+			},
+		})
+	}))
+	defer server.Close()
+	setWorkspaceEnv(t, server.URL)
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"external-auth", "env", "--shell"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("code = %d, stderr = %s", code, stderr.String())
+	}
+	if stdout.String() != "export MOCK_TOKEN=secret\nexport PODDY_EXTERNAL_AUTH_MOCK_TOKEN=secret\n" {
+		t.Fatalf("stdout = %q", stdout.String())
+	}
+}
+
 func TestExternalAuthStatusDisconnected(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "external authentication required", http.StatusUnauthorized)

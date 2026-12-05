@@ -82,7 +82,11 @@ type MockOptions = {
   directory?: typeof directory;
   userQuotas?: typeof userQuotas;
   config?: Record<string, unknown>;
+  externalAuth?: Record<string, unknown>;
+  finops?: Record<string, unknown>;
+  wasteThresholds?: Record<string, unknown>;
   onWorkspaceCreate?: (body: Record<string, unknown>) => void;
+  onWasteThresholdsSave?: (body: Record<string, unknown>) => void;
 };
 
 const defaultConfig = {
@@ -124,6 +128,17 @@ export async function mockPortal(page: Page, options: MockOptions = {}) {
   const directoryData = options.directory ?? directory;
   const quotaData = options.userQuotas ?? userQuotas;
   const config = options.config ?? defaultConfig;
+  const externalAuth = options.externalAuth ?? { enabled: false, providers: [] };
+  const finops = options.finops ?? { workspaces: [] };
+  const defaultThresholds = {
+    idleCpuPercent: 20,
+    idleMemoryPercent: 25,
+    contendedPercent: 110,
+    oversizedRatio: 3,
+    oversizedCpuMinCores: 0.25,
+    oversizedMemoryMinMiB: 256,
+  };
+  const wasteThresholds = options.wasteThresholds ?? { thresholds: defaultThresholds, defaults: defaultThresholds };
 
   await page.route("**/api/**", async (route) => {
     const request = route.request();
@@ -133,11 +148,26 @@ export async function mockPortal(page: Page, options: MockOptions = {}) {
     if (path === "/api/me") return json(route, me);
     if (path === "/api/config") return json(route, config);
     if (path === "/api/templates") return json(route, templateData);
-    if (path === "/api/external-auth") return json(route, { enabled: false, providers: [] });
+    if (path === "/api/external-auth") return json(route, externalAuth);
     if (path === "/api/me/quota") {
       return json(route, { usage: { workspaces: workspaceData.length }, effective: {} });
     }
-    if (path === "/api/monitoring/finops") return json(route, { workspaces: [] });
+    if (path === "/api/me/ssh-keys" && request.method() === "GET") return json(route, []);
+    if (path === "/api/me/dotfiles" && request.method() === "GET") {
+      return json(route, { source: "" });
+    }
+    if (path === "/api/monitoring/finops") return json(route, finops);
+    if (path === "/api/monitoring/waste-thresholds" && request.method() === "GET") {
+      return json(route, wasteThresholds);
+    }
+    if (path === "/api/monitoring/waste-thresholds" && request.method() === "PUT") {
+      const body = request.postDataJSON() as Record<string, unknown>;
+      options.onWasteThresholdsSave?.(body);
+      return json(route, {
+        thresholds: body.thresholds,
+        defaults: wasteThresholds.defaults,
+      });
+    }
 
     if (path === "/api/teams" && request.method() === "GET") return json(route, teamData);
     if (path.startsWith("/api/teams/") && request.method() === "GET") {

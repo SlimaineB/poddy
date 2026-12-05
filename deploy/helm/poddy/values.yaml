@@ -428,6 +428,8 @@ monitoring:
   history: true
   # Admin-only portal-wide monitoring view.
   global: true
+  # ConfigMap where admins can persist waste thresholds from the FinOps UI.
+  configMap: poddy-monitoring
   # FinOps is disabled by default. Cost data is never shown to regular users
   # unless visibleToUsers is explicitly enabled.
   costs:

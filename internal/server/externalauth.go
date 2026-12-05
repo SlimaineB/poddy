@@ -244,6 +244,28 @@ func (s *Server) externalAuthDisconnect(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *Server) workspaceExternalAuthEnv(w http.ResponseWriter, r *http.Request) {
+	owner, requirements, ok := s.workspaceAuth(w, r)
+	if !ok {
+		return
+	}
+	if s.ExternalAuth == nil {
+		http.Error(w, "external auth is not configured", http.StatusNotImplemented)
+		return
+	}
+	env, err := s.ExternalAuth.Prepare(r.Context(), externalAuthOwnerKey(owner), requirements)
+	var required *externalauth.AuthRequiredError
+	if err != nil && !errors.As(err, &required) {
+		http.Error(w, "external auth: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	response := map[string]any{"env": env}
+	if required != nil {
+		response["missing"] = required.Missing
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
 func (s *Server) workspaceExternalAuthToken(w http.ResponseWriter, r *http.Request) {
 	owner, requirements, ok := s.workspaceAuth(w, r)
 	if !ok {

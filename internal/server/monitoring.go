@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 	"net/http"
 	"net/url"
@@ -422,7 +423,11 @@ func (s *Server) finOps(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	report := monitoring.ComputeFinOps(overview.Workspaces, pricing)
+	thresholds, err := s.loadWasteThresholds(r.Context())
+	if err != nil {
+		log.Printf("finops waste thresholds: %v", err)
+	}
+	report := monitoring.ComputeFinOpsWithThresholds(overview.Workspaces, pricing, thresholds)
 	report.Available = overview.Available
 	report.Reason = overview.Reason
 	report.Source = overview.Source
@@ -431,6 +436,95 @@ func (s *Server) finOps(w http.ResponseWriter, r *http.Request) {
 	report.CostVisible = costVisible
 	s.attributeFinOpsTeams(r.Context(), cfg, report.Workspaces)
 	writeJSON(w, http.StatusOK, report)
+}
+
+func (s *Server) loadWasteThresholds(ctx context.Context) (monitoring.WasteThresholds, error) {
+	if s.WasteThresholdStore != nil {
+		return s.WasteThresholdStore.Load(ctx)
+	}
+	s.wasteThresholdsMu.RLock()
+	defer s.wasteThresholdsMu.RUnlock()
+	return s.WasteThresholds.Normalize(), nil
+}
+
+func (s *Server) wasteThresholdsConfig(w http.ResponseWriter, r *http.Request) {
+	if !s.Monitoring.Enabled || !s.Monitoring.Live {
+		http.NotFound(w, r)
+		return
+	}
+	id, ok := s.currentIdentity(r)
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	cfg, err := s.loadRBAC(r)
+	if err != nil {
+		http.Error(w, "rbac: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if !s.isAdmin(id, cfg) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	thresholds, err := s.loadWasteThresholds(r.Context())
+	if err != nil {
+		log.Printf("monitoring waste thresholds: %v", err)
+		http.Error(w, "waste thresholds are unavailable", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"thresholds": thresholds,
+		"defaults":   monitoring.DefaultWasteThresholds(),
+	})
+}
+
+func (s *Server) updateWasteThresholdsConfig(w http.ResponseWriter, r *http.Request) {
+	if !s.Monitoring.Enabled || !s.Monitoring.Live {
+		http.NotFound(w, r)
+		return
+	}
+	id, ok := s.currentIdentity(r)
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	cfg, err := s.loadRBAC(r)
+	if err != nil {
+		http.Error(w, "rbac: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if !s.isAdmin(id, cfg) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	var req struct {
+		Thresholds monitoring.WasteThresholds `json:"thresholds"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	thresholds := req.Thresholds.Normalize()
+	if err := thresholds.Validate(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if s.WasteThresholdStore != nil {
+		if err := s.WasteThresholdStore.Save(r.Context(), thresholds); err != nil {
+			log.Printf("monitoring waste thresholds save: %v", err)
+			http.Error(w, "failed to save waste thresholds", http.StatusInternalServerError)
+			return
+		}
+	} else {
+		s.wasteThresholdsMu.Lock()
+		s.WasteThresholds = thresholds
+		s.wasteThresholdsMu.Unlock()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"thresholds": thresholds,
+		"defaults":   monitoring.DefaultWasteThresholds(),
+	})
 }
 
 // attributeFinOpsTeams resolves the Poddy teams of each workspace owner so the

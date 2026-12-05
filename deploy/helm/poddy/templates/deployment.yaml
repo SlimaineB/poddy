@@ -182,6 +182,8 @@ spec:
               value: {{ .Values.monitoring.egress.enabled | quote }}
             - name: PODDY_MONITORING_GLOBAL
               value: {{ .Values.monitoring.global | quote }}
+            - name: PODDY_MONITORING_CONFIGMAP
+              value: {{ .Values.monitoring.configMap | default "poddy-monitoring" | quote }}
             - name: PODDY_MONITORING_COSTS
               value: {{ .Values.monitoring.costs.enabled | quote }}
             - name: PODDY_MONITORING_COSTS_FOR_USERS

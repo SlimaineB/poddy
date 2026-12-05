@@ -46,6 +46,7 @@ export KUBECONFIG
 
 .PHONY: all build test vet fmt lint security docs image values-hub values-eu values-us \
         deploy deploy-hub deploy-eu deploy-us deploy-regions kubeconfig status clean help \
+        demo-multi-region \
         sync-templates check-templates check-helm-render test-desktop-lab \
         local-image local-images k3d-up k3d-load k3d-deploy k3d-down \
         kind-up kind-load kind-deploy kind-down local-up local-deploy local-down \
@@ -202,6 +203,9 @@ test-desktop-lab: kubeconfig
 
 deploy: deploy-regions
 
+demo-multi-region:
+	./deploy/demo/multi-region.sh
+
 status: kubeconfig
 	$(HELM) --kubeconfig $(KUBECONFIG) list -A
 	kubectl --kubeconfig $(KUBECONFIG) get deploy -A -l app.kubernetes.io/name=poddy
@@ -253,6 +257,7 @@ help:
 	@echo "  make deploy-eu    - helm upgrade eu region"
 	@echo "  make deploy-us    - helm upgrade us region"
 	@echo "  make deploy       - build image + deploy hub then regions"
+	@echo "  make demo-multi-region - full demo across kind hub/eu/us"
 	@echo "  make status       - list helm releases and poddy deployments"
 	@echo ""
 	@echo "Variables: IMAGE_TAG, KUBECONFIG, REGISTRY, IMAGE, LOCAL_IMAGE_TAG,"

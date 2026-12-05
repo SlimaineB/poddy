@@ -234,6 +234,12 @@ and memory with live usage for every workspace. It flags idle, oversized,
 contended, restarting, and OOM-killed workloads. Resource waste needs no
 configuration; adding prices turns it into estimated hourly and monthly spend.
 
+Admins can tune the waste thresholds directly in **FinOps → Waste thresholds**
+(`GET`/`PUT /api/monitoring/waste-thresholds`). The values are persisted in the
+`poddy-monitoring` ConfigMap, so they apply across portal replicas without a
+restart. The defaults are 20% idle CPU, 25% idle memory, 110% contended, and
+oversized at 3× usage with at least 0.25 idle cores or 256 MiB idle memory.
+
 ```yaml
 monitoring:
   costs:

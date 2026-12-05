@@ -273,3 +273,18 @@ func TestHubProxiesShareLink(t *testing.T) {
 		t.Fatalf("target status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestRegionConfigInfoOmitsUnsetCoordinates(t *testing.T) {
+	info := regionConfigInfo(region.Config{Name: "eu"}, "", "")
+	if _, ok := info["lat"]; ok {
+		t.Fatalf("lat should be omitted when unset: %+v", info)
+	}
+	if _, ok := info["lon"]; ok {
+		t.Fatalf("lon should be omitted when unset: %+v", info)
+	}
+
+	info = regionConfigInfo(region.Config{Name: "eu", Lat: 50.1109, Lon: 8.6821}, "", "")
+	if info["lat"] != 50.1109 || info["lon"] != 8.6821 {
+		t.Fatalf("coordinates = %+v", info)
+	}
+}
