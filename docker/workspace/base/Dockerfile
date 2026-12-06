@@ -24,6 +24,8 @@ ENV LANG=C.UTF-8 \
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       openssh-server sudo git curl ca-certificates \
+      sssd-common sssd-ldap sssd-tools libnss-sss libpam-sss \
+ && sed -i -E 's/^(passwd|group|shadow):.*/\1: files sss/' /etc/nsswitch.conf \
  && rm -rf /var/lib/apt/lists/* /etc/ssh/ssh_host_* \
  && useradd -m -s /bin/bash dev \
  && usermod -p '*' dev \
@@ -45,6 +47,7 @@ COPY --chmod=0755 scripts/poddy-shell /usr/local/bin/poddy-shell
 COPY --chmod=0755 scripts/poddy-git-askpass /usr/local/bin/poddy-git-askpass
 COPY --chmod=0755 scripts/poddy-external-auth /usr/local/bin/poddy-external-auth
 COPY --chmod=0755 scripts/poddy-dotfiles /usr/local/bin/poddy-dotfiles
+COPY --chmod=0755 scripts/poddy-sssd-start /usr/local/bin/poddy-sssd-start
 
 RUN mkdir -p /etc/poddy \
  && printf '%s\n' /bin/bash > /etc/poddy/user-shell \

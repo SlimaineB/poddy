@@ -229,6 +229,94 @@ should choose its own account. The service account and its cloud-role binding
 must already exist in the workspace namespace. Poddy does not create or modify
 service accounts, and it does not allow the pod namespace to be overridden.
 
+## LDAP/SSSD identity
+
+The base image includes the SSSD LDAP client (`sssd-common`, `sssd-ldap`,
+`libnss-sss`, and `libpam-sss`) and configures `passwd`, `group`, and `shadow`
+in `/etc/nsswitch.conf` to use `files sss`. Mount an SSSD configuration at
+`/etc/poddy/sssd/sssd.conf` and `poddy-ssh-start` copies it to
+`/etc/sssd/sssd.conf` with mode `0600` before starting SSSD. If no source file
+is mounted, SSSD is not started. Set `PODDY_SSSD_CONF` to use a different source
+path.
+
+```yaml
+spec:
+  containers:
+    - name: workspace
+      env:
+        - name: PODDY_SSSD_CONF
+          value: /etc/poddy/sssd/sssd.conf
+      volumeMounts:
+        - name: sssd-config
+          mountPath: /etc/poddy/sssd
+          readOnly: true
+  volumes:
+    - name: sssd-config
+      secret:
+        secretName: workspace-sssd
+```
+
+If the template uses a Secret volume, add the Secret name to
+`allowedSecrets` in `template.yaml`. Do not put an LDAP bind password in a
+ConfigMap.
+
+Minimal OpenLDAP configuration with StartTLS:
+
+```ini
+[sssd]
+config_file_version = 2
+services = nss, pam
+domains = example
+
+[nss]
+filter_users = root
+filter_groups = root
+
+[pam]
+
+[domain/example]
+id_provider = ldap
+auth_provider = ldap
+ldap_uri = ldap://ldap.example.com
+ldap_search_base = dc=example,dc=com
+ldap_schema = rfc2307
+ldap_id_use_start_tls = true
+ldap_tls_reqcert = demand
+ldap_default_bind_dn = cn=svc-poddy,ou=services,dc=example,dc=com
+ldap_default_authtok = change-me
+ldap_user_search_base = ou=people,dc=example,dc=com
+ldap_user_object_class = inetOrgPerson
+ldap_user_name = uid
+ldap_user_uid_number = uidNumber
+ldap_user_gid_number = gidNumber
+ldap_group_search_base = ou=groups,dc=example,dc=com
+ldap_group_object_class = posixGroup
+ldap_group_name = cn
+ldap_group_gid_number = gidNumber
+ldap_group_member = memberUid
+cache_credentials = true
+```
+
+SSSD requires TLS for LDAP authentication (`auth_provider = ldap`). Use
+`ldaps://` or `ldap_id_use_start_tls = true` with a trusted CA. Setting
+`ldap_id_use_start_tls = false` only disables encryption for identity lookups
+and is not recommended unless the network is trusted.
+
+SSH login remains public-key only because the base image sets `UsePAM no`. SSSD
+users are available to `getent`, `id`, and applications that call PAM directly;
+enabling SSH password login for LDAP users requires a template-specific sshd
+change and is outside the default security policy.
+
+Run the integration test with:
+
+```bash
+./scripts/test-ldap-sssd.sh
+```
+
+It builds the base image if needed, starts OpenLDAP with TLS, verifies `getent
+passwd`, `id`, SSSD config permissions, and PAM authentication with a correct
+and incorrect password.
+
 ## pod.yaml contract
 
 `pod.yaml` is a Go `text/template` rendered into a partial `corev1.Pod`. Poddy then merges that partial pod over an internal default pod. The template is therefore a customization overlay, not a full pod definition.
@@ -307,7 +395,7 @@ chart (or apply equivalent ConfigMaps) to use them.
 
 | Name | Image | Parameters | Notes |
 |------|-------|------------|-------|
-| `base` | `ghcr.io/slimaineb/poddy-workspace-base:latest` | cpu, memory, gpu, storage, storageClass, browserVSCode | Debian 12, Git, curl, sudo, SSH |
+| `base` | `ghcr.io/slimaineb/poddy-workspace-base:latest` | cpu, memory, gpu, storage, storageClass, browserVSCode | Debian 12, Git, curl, sudo, SSH, SSSD LDAP client |
 | `go` | `ghcr.io/slimaineb/poddy-workspace:latest` | cpu, memory, gpu, storage, storageClass, browserVSCode | Go 1.25.5, `GOPATH=<workspacePath>/go`, larger defaults |
 | `node` | `ghcr.io/slimaineb/poddy-workspace-node:latest` | cpu, memory, gpu, storage, storageClass, browserVSCode | Node.js 22, npm, pnpm, Yarn, TypeScript, tsx |
 | `python` | `ghcr.io/slimaineb/poddy-workspace-python:latest` | cpu, memory, gpu, storage, storageClass, browserVSCode | Python 3.11, pip, venv, uv, build tools |
@@ -462,7 +550,8 @@ No portal restart or `helm upgrade` of the portal is required. If the workspace 
 - OpenSSH server on port 22
 - `dev` user (UID 1000), passwordless sudo
 - `/home/dev` default home directory owned by `dev:dev` (templates may use another `workspacePath`, `workspaceUser`, UID, GID, or `fsGroup`)
-- `/usr/local/bin/poddy-ssh-start` — writes `SSH_AUTHORIZED_KEY` to the workspace home's `.ssh/authorized_keys` and starts `sshd`
+- `/usr/local/bin/poddy-ssh-start` — writes `SSH_AUTHORIZED_KEY` to the workspace home's `.ssh/authorized_keys`, starts SSSD when configured, and starts `sshd`
+- `/usr/local/bin/poddy-sssd-start` — installs `/etc/poddy/sssd/sssd.conf` and starts SSSD when the file is present
 - `/usr/local/bin/poddy-shell` — login-shell wrapper that raises SSH session OOM scores so `sshd` survives memory pressure
 - `/usr/local/bin/poddy` and `/usr/local/bin/poddy-agent` — the workspace CLI helpers and outbound agent
 - `CMD ["/usr/sbin/sshd", "-D", "-e"]` (overridden by pod `command`)

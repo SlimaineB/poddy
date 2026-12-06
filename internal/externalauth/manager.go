@@ -383,19 +383,39 @@ func gitPromptTarget(prompt string) string {
 	return prompt[start+1 : start+1+end]
 }
 
+func gitHostTarget(target string) string {
+	parsed, err := url.Parse(target)
+	if err != nil || parsed.Host == "" {
+		return target
+	}
+	parsed.User = nil
+	return parsed.String()
+}
+
 // GitCredentials returns the username/password pair for a Git HTTPS prompt.
 func (m *Manager) GitCredentials(ctx context.Context, user string, requirements []templates.ExternalAuth, prompt string) (string, string, error) {
 	if m == nil {
 		return "", "", errors.New("external auth is not configured")
 	}
 	target := gitPromptTarget(prompt)
+	targets := []string{target}
+	if normalized := gitHostTarget(target); normalized != target {
+		targets = append(targets, normalized)
+	}
 	matches := make([]*Provider, 0, 1)
 	for _, requirement := range requirements {
 		provider, ok := m.Provider(requirement.ID)
 		if !ok {
 			continue
 		}
-		if provider.MatchHost(target) {
+		matched := false
+		for _, candidate := range targets {
+			if provider.MatchHost(candidate) {
+				matched = true
+				break
+			}
+		}
+		if matched {
 			matches = append(matches, provider)
 		}
 	}

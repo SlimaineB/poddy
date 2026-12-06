@@ -47,7 +47,7 @@ export KUBECONFIG
 .PHONY: all build test vet fmt lint security docs image values-hub values-eu values-us \
         deploy deploy-hub deploy-eu deploy-us deploy-regions kubeconfig status clean help \
         demo-multi-region \
-        sync-templates check-templates check-helm-render test-desktop-lab \
+        sync-templates check-templates check-helm-render test-desktop-lab test-ldap-sssd \
         local-image local-images k3d-up k3d-load k3d-deploy k3d-down \
         kind-up kind-load kind-deploy kind-down local-up local-deploy local-down \
         ui-test ui-test-install vscode-helper
@@ -200,6 +200,9 @@ deploy-regions: deploy-hub deploy-eu deploy-us
 
 test-desktop-lab: kubeconfig
 	./scripts/test-desktop-lab.sh
+
+test-ldap-sssd:
+	./scripts/test-ldap-sssd.sh
 
 deploy: deploy-regions
 

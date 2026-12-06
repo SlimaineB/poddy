@@ -136,6 +136,7 @@ chmod 700 "$WORKSPACE_HOME"
 
 mkdir -p "$WORKSPACE_HOME/.ssh" "$WORKSPACE_HOME/.npm-global" "$WORKSPACE_HOME/.local/bin" "$WORKSPACE_HOME/go/bin"
 chown "$WORKSPACE_USER:$WORKSPACE_GID" "$WORKSPACE_HOME/.npm-global" "$WORKSPACE_HOME/.local/bin" "$WORKSPACE_HOME/go/bin"
+
 for file in .bashrc .profile .bash_logout; do
   if [ ! -e "$WORKSPACE_HOME/$file" ] && [ -e "/etc/skel/$file" ]; then
     cp "/etc/skel/$file" "$WORKSPACE_HOME/$file"
@@ -149,6 +150,22 @@ chown "$WORKSPACE_USER:$WORKSPACE_GID" "$WORKSPACE_HOME/.bashrc" "$WORKSPACE_HOM
 if [ -n "${PODDY_DOTFILES_URL:-}" ] && [ -x /usr/local/bin/poddy-dotfiles ]; then
   /usr/local/bin/poddy-dotfiles || echo "poddy-dotfiles failed; continuing without dotfiles" >&2
 fi
+
+# IDE sidecars share the home volume but not the workspace image. Keep the
+# Poddy helpers in ~/.local/bin so VS Code Web and Jupyter terminals can use
+# external auth without mounting binaries into the sidecar image.
+install_poddy_helper() {
+  helper=$1
+  src="/usr/local/bin/$helper"
+  dst="$WORKSPACE_HOME/.local/bin/$helper"
+  [ -x "$src" ] || return 0
+  cp -f "$src" "$dst"
+  chmod 0755 "$dst"
+  chown "$WORKSPACE_USER:$WORKSPACE_GID" "$dst"
+}
+for helper in poddy poddy-external-auth poddy-git-askpass; do
+  install_poddy_helper "$helper"
+done
 
 # The portal mounts an authoritative authorized_keys Secret at
 # /etc/poddy/ssh/authorized_keys. sshd StrictModes rejects the Secret volume
@@ -194,6 +211,10 @@ install_environment() {
   mv "$tmp" "$env_file"
 }
 install_environment
+
+if [ -x /usr/local/bin/poddy-sssd-start ]; then
+  /usr/local/bin/poddy-sssd-start || echo "poddy-sssd-start failed; continuing without SSSD" >&2
+fi
 
 run_agent() {
   while :; do

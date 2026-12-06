@@ -127,20 +127,33 @@ def workspace_pod(name: str) -> str:
     return f"poddy-{name}-0"
 
 
-def exec_workspace(name: str, command: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+def exec_container(name: str, container: str, command: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     return kubectl(
         "-n",
         WORKSPACE_NAMESPACE,
         "exec",
         workspace_pod(name),
         "-c",
-        "workspace",
+        container,
         "--",
         "sh",
         "-c",
         command,
         check=check,
     )
+
+
+def exec_workspace(name: str, command: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    return exec_container(name, "workspace", command, check=check)
+
+
+def wait_container_path(name: str, container: str, path: str, timeout: float = 30) -> None:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if exec_container(name, container, f"test -x {path}", check=False).returncode == 0:
+            return
+        time.sleep(1)
+    raise RuntimeError(f"{path} is not executable in {container}")
 
 
 def main() -> int:
@@ -288,6 +301,47 @@ def main() -> int:
     if not askpass:
         raise RuntimeError("poddy git-askpass returned no token")
     print("[ok] workspace CLI reports status, refreshes, and passes the token to Git")
+
+    ide_env_names = kubectl(
+        "-n",
+        WORKSPACE_NAMESPACE,
+        "get",
+        "statefulset",
+        f"poddy-{workspace}",
+        "-o",
+        'jsonpath={.spec.template.spec.containers[?(@.name=="code-server")].env[*].name}',
+    ).stdout
+    for required in ("GITEA_TOKEN", "PODDY_EXTERNAL_AUTH_GITEA_TOKEN", "PODDY_PORTAL_URL"):
+        if required not in ide_env_names.split():
+            raise RuntimeError(f"{required} missing from code-server environment: {ide_env_names}")
+    wait_container_path(workspace, "code-server", "/home/dev/.local/bin/poddy")
+    ide_status = exec_container(
+        workspace, "code-server", "/home/dev/.local/bin/poddy external-auth status gitea"
+    ).stdout.strip()
+    if ide_status != "gitea: connected" and not ide_status.startswith("gitea: connected ("):
+        raise RuntimeError(f"code-server external-auth status failed: {ide_status!r}")
+    ide_askpass = exec_container(
+        workspace,
+        "code-server",
+        f"/home/dev/.local/bin/poddy git-askpass \"Password for '{gitea_url}':\"",
+    ).stdout.strip()
+    if not ide_askpass:
+        raise RuntimeError("code-server git-askpass returned no token")
+    ide_askpass_userinfo = exec_container(
+        workspace,
+        "code-server",
+        f"/home/dev/.local/bin/poddy git-askpass \"Password for '{gitea_url.replace('://', '://oauth2@', 1)}':\"",
+    ).stdout.strip()
+    if not ide_askpass_userinfo:
+        raise RuntimeError("code-server git-askpass failed for a Git prompt with userinfo")
+    ide_env = exec_container(
+        workspace, "code-server", "tr '\\0' '\\n' < /proc/1/environ"
+    ).stdout.splitlines()
+    if not any(line.startswith("GIT_ASKPASS=/home/dev/.local/bin/") for line in ide_env):
+        raise RuntimeError("code-server process has no GIT_ASKPASS")
+    if not any("/home/dev/.local/bin" in line for line in ide_env if line.startswith("PATH=")):
+        raise RuntimeError("code-server process PATH does not include ~/.local/bin")
+    print("[ok] code-server terminal has Poddy helpers, auth env, and Git askpass")
 
     disconnect = portal.post(f"{portal_url}/api/external-auth/gitea/disconnect", timeout=20)
     if disconnect.status_code != 204:

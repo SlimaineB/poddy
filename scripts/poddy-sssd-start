@@ -1,0 +1,20 @@
+#!/bin/sh
+# Start SSSD when a workspace LDAP/SSSD configuration is mounted.
+set -eu
+
+source_conf="${PODDY_SSSD_CONF:-/etc/poddy/sssd/sssd.conf}"
+target_conf=/etc/sssd/sssd.conf
+
+if [ -s "$source_conf" ]; then
+  install -d -m 0755 /etc/sssd
+  install -m 0600 "$source_conf" "$target_conf"
+elif [ ! -s "$target_conf" ]; then
+  exit 0
+fi
+
+chmod 0600 "$target_conf"
+install -d -m 0755 /var/lib/sss /var/lib/sss/db /var/lib/sss/mc /var/lib/sss/pipes /var/log/sssd
+if id sssd >/dev/null 2>&1; then
+  chown -R sssd:sssd /var/lib/sss /var/log/sssd
+fi
+/usr/sbin/sssd --daemon --logger=files

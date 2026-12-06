@@ -207,39 +207,59 @@ func applyExternalAuthEnv(pod *corev1.Pod, owner, workspace, portalURL string, r
 	if len(env) == 0 && token == "" {
 		return
 	}
-	container := containerByName(pod, ContainerName)
-	if container == nil {
+	targets := externalAuthContainers(pod)
+	if len(targets) == 0 {
 		return
 	}
-	if env == nil {
-		env = map[string]string{}
+	baseEnv := make(map[string]string, len(env)+4)
+	for name, value := range env {
+		baseEnv[name] = value
 	}
 	ids := make([]string, 0, len(requirements))
 	for _, requirement := range requirements {
 		ids = append(ids, requirement.ID)
 	}
 	if portalURL == "" {
-		portalURL = env[envPortalURL]
+		portalURL = baseEnv[envPortalURL]
 	}
 	if portalURL != "" {
-		env[envPortalURL] = portalURL
+		baseEnv[envPortalURL] = portalURL
 	}
 	if workspace != "" {
-		env[envWorkspaceName] = workspace
+		baseEnv[envWorkspaceName] = workspace
 	}
 	if len(ids) > 0 {
-		env[envExternalAuthIDs] = strings.Join(ids, ",")
+		baseEnv[envExternalAuthIDs] = strings.Join(ids, ",")
 	}
-	if len(env) > 0 {
-		env[envGitAskpass] = "/usr/local/bin/poddy-git-askpass"
-		env[envGitPrompt] = "0"
+	if len(baseEnv) > 0 {
+		baseEnv[envGitAskpass] = ""
+		baseEnv[envGitPrompt] = "0"
 	}
 	if token != "" {
-		env[envWorkspaceToken] = token
+		baseEnv[envWorkspaceToken] = token
 	}
-	names := make([]string, 0, len(env))
-	for name, value := range env {
-		setEnv(container, name, value)
+	workspacePath := strings.TrimRight(workspacePathFromPod(pod), "/")
+	if workspacePath == "" {
+		workspacePath = WorkspacePath
+	}
+	for _, container := range targets {
+		containerEnv := make(map[string]string, len(baseEnv))
+		for name, value := range baseEnv {
+			containerEnv[name] = value
+		}
+		if len(baseEnv) > 0 {
+			if container.Name == ContainerName {
+				containerEnv[envGitAskpass] = "/usr/local/bin/poddy-git-askpass"
+			} else {
+				containerEnv[envGitAskpass] = workspacePath + "/.local/bin/poddy-git-askpass"
+			}
+		}
+		for name, value := range containerEnv {
+			setEnv(container, name, value)
+		}
+	}
+	names := make([]string, 0, len(baseEnv))
+	for name := range baseEnv {
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -251,6 +271,20 @@ func applyExternalAuthEnv(pod *corev1.Pod, owner, workspace, portalURL string, r
 		pod.Annotations = map[string]string{}
 	}
 	pod.Annotations[annotationExternalAuthEnv] = string(raw)
+}
+
+func externalAuthContainers(pod *corev1.Pod) []*corev1.Container {
+	if pod == nil {
+		return nil
+	}
+	targets := make([]*corev1.Container, 0, 3)
+	for i := range pod.Spec.Containers {
+		switch pod.Spec.Containers[i].Name {
+		case ContainerName, BrowserVSCodeContainer, JupyterLabContainer:
+			targets = append(targets, &pod.Spec.Containers[i])
+		}
+	}
+	return targets
 }
 
 func externalAuthEnvNames(pod *corev1.Pod) []string {

@@ -173,6 +173,10 @@ func TestPrepareAndGitCredentials(t *testing.T) {
 	if username != "oauth2" || password != "access" {
 		t.Fatalf("credentials = %q %q", username, password)
 	}
+	_, _, err = manager.GitCredentials(ctx, "alice@example.com", requirements, "Password for 'https://oauth2@gitlab.example.com':")
+	if err != nil {
+		t.Fatalf("userinfo prompt: %v", err)
+	}
 }
 
 func TestWorkspaceToken(t *testing.T) {
