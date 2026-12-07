@@ -24,6 +24,12 @@ const (
 	wsPongWait   = 60 * time.Second
 	wsPingPeriod = 30 * time.Second
 	wsWriteWait  = 10 * time.Second
+
+	// terminalShellCommand drops privileges without `su --login`, which clears
+	// the container environment. The workspace container already carries the
+	// same PODDY_* variables as the IDE sidecars, so the browser terminal must
+	// keep them to behave like VS Code Web, Desktop, and SSH.
+	terminalShellCommand = `u="${PODDY_WORKSPACE_USER:-dev}"; if [ "$(id -u)" = "0" ] && command -v su >/dev/null 2>&1 && id "$u" >/dev/null 2>&1; then exec su "$u"; else exec /bin/bash; fi`
 )
 
 var upgrader = websocket.Upgrader{
@@ -169,7 +175,7 @@ func (s *Server) serveTerminal(w http.ResponseWriter, r *http.Request, name stri
 	exec, err := remotecommand.NewSPDYExecutor(
 		s.Workspaces.Rest,
 		http.MethodPost,
-		s.Workspaces.ExecRequest(name, []string{"/bin/sh", "-c", `if [ "$(id -u)" = "0" ] && command -v su >/dev/null 2>&1 && id dev >/dev/null 2>&1; then exec su - dev; else exec /bin/bash; fi`}).URL(),
+		s.Workspaces.ExecRequest(name, []string{"/bin/sh", "-c", terminalShellCommand}).URL(),
 	)
 	if err != nil {
 		writeWS(conn, err.Error())

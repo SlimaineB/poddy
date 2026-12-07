@@ -200,9 +200,18 @@ install_environment() {
   env_file="$WORKSPACE_HOME/.ssh/environment"
   tmp="$env_file.poddy.$$"
   : >"$tmp"
-  env | while IFS='=' read -r name value; do
+  env | while IFS= read -r line; do
+    case "$line" in
+      *=*) ;;
+      *) continue ;;
+    esac
+    name=${line%%=*}
+    value=${line#*=}
     case "$name" in
       ""|HOME|PATH|USER|LOGNAME|SHELL|PWD|OLDPWD|SHLVL|_|TERM|HOSTNAME|PODDY_AGENT_TOKEN|SSH_*) continue ;;
+    esac
+    case "$name" in
+      *[!A-Za-z0-9_]*|[0-9]*) continue ;;
     esac
     printf '%s=%s\n' "$name" "$value" >>"$tmp"
   done
