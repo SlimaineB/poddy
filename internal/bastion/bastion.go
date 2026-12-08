@@ -592,7 +592,7 @@ func (b *Bastion) interactiveAuthorized(permissions *ssh.Permissions, actor, wor
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	state, err := b.Access.Load(ctx)
+	state, err := k8s.LoadWorkspaceAccess(ctx, b.Access, workspace)
 	if err != nil {
 		log.Printf("ssh bastion: access check %s: %v", workspace, err)
 		return false
@@ -607,7 +607,7 @@ func (b *Bastion) workspaceShared(workspace, actor string) bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	state, err := b.Access.Load(ctx)
+	state, err := k8s.LoadWorkspaceAccess(ctx, b.Access, workspace)
 	if err != nil {
 		log.Printf("ssh bastion: share check %s: %v", workspace, err)
 		return false

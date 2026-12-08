@@ -2,8 +2,11 @@ package quota
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -20,6 +23,34 @@ type Postgres struct {
 // NewPostgres returns a PostgreSQL-backed quota store for one namespace.
 func NewPostgres(pool *pgxpool.Pool, namespace string) *Postgres {
 	return &Postgres{pool: pool, namespace: namespace}
+}
+
+// Lock takes a PostgreSQL advisory lock scoped to this namespace. It serializes
+// quota checks and workspace creation across portal replicas.
+func (p *Postgres) Lock(ctx context.Context, key string) (func(), error) {
+	conn, err := p.pool.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256([]byte(p.namespace + "\x00" + key))
+	lockID := int64(binary.BigEndian.Uint64(sum[:8]))
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", lockID); err != nil {
+		conn.Release()
+		return nil, err
+	}
+	return func() {
+		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := conn.Exec(unlockCtx, "SELECT pg_advisory_unlock($1)", lockID); err != nil {
+			// A pooled session that still holds the advisory lock would poison
+			// later acquires; drop the connection instead of returning it.
+			if raw := conn.Hijack(); raw != nil {
+				_ = raw.Close(context.Background())
+			}
+			return
+		}
+		conn.Release()
+	}, nil
 }
 
 func (p *Postgres) UserQuotas(ctx context.Context) (map[string]rbac.Quota, error) {

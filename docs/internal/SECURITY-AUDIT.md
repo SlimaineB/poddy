@@ -182,6 +182,72 @@ ou un cookie.
 - `security.go` vérifie déjà hostNetwork/PID/IPC, host ports, sysctls,
   seccomp `Unconfined`, Secrets via `env`/`envFrom`, PVC `poddy-` inattendus.
 
+## Robustesse et concurrence
+
+Constats hors sécurité des accès, avec l'état après cette passe.
+
+### Corrigé — quota atomique à la création
+
+Le contrôle de quota était un `read-then-create` : deux créations concurrentes
+du même utilisateur pouvaient dépasser le quota. La création prend désormais un
+verrou par propriétaire et par équipe (`Server.lockQuota`,
+`internal/server/quota.go`), puis **recalcule** `quotaGuard` sous le verrou
+(`internal/server/workspaces.go`). Les clés sont acquises dans un ordre trié
+pour éviter les interblocages. `quota.Postgres.Lock`
+(`internal/quota/postgres.go`) utilise `pg_advisory_lock` sur une connexion
+dédiée (multi-réplique) ; `quota.Memory.Lock` un sémaphore par clé
+(mono-process). Tests : `TestQuotaConcurrentCreates`,
+`TestMemoryLockSerializes`.
+
+### Corrigé — `rbac.Load` une seule fois par process
+
+`PostgresStore.Load` faisait un `INSERT ... ON CONFLICT` puis un `EXISTS` à
+chaque requête. `ensureOnce` (`internal/rbac/postgres.go`) ne sème le tenant et
+le document qu'une fois, avec retry en cas d'erreur ; le chemin courant ne fait
+plus que lire. `Update` reste transactionnel.
+
+### Corrigé — lectures d'accès et de partages ciblées
+
+`access.Load` et `ShareStore.Load` scannaient tout le namespace. Un chemin
+`LoadWorkspace`/`ListWorkspace` filtre désormais sur le workspace demandé
+(`internal/access/{access,postgres}.go`, `internal/access/remote/remote.go`,
+`internal/k8s/{access,shares}.go`, `internal/metadata/share.go`) et est utilisé
+par l'authentification externe, le RBAC, les ports, le bastion et l'état de
+région. Les listings complets restent volontairement utilisés pour les vues
+globales (topologie, filtrage de la liste des workspaces, inactivité) : ce sont
+des lectures d'administration, pas le chemin chaud.
+
+### Résiduel — verrou de workspace non renouvelé
+
+Le Lease `poddy-lock-<workspace>` a une durée de 120 s
+(`internal/k8s/lock.go`) sans renouvellement : une opération légitime de plus
+de 2 minutes peut perdre le verrou et laisser une seconde réplique agir.
+Renouveler le Lease pendant l'opération, ou augmenter la durée selon le pire
+cas observé.
+
+### Résiduel — écriture du jeton agent non atomique
+
+`RunAgentTokenRefresh` écrit `/var/lib/poddy/agent-token` via `os.WriteFile`
+(`internal/tunnel/agent.go`). Un lecteur concurrent peut voir un fichier
+tronqué. Écrire dans un fichier temporaire puis `rename` atomique.
+
+### Résiduel — arrêt gracieux court
+
+L'arrêt du portail utilise un timeout de 10 s (`internal/app/app.go`) : les
+sessions SSH/WebSocket longues sont coupées. Augmenter le timeout ou drainer
+explicitement les connexions longues avant `Shutdown`.
+
+### Résiduel — pas de deadline systématique
+
+Les appels Kubernetes et certaines requêtes PostgreSQL n'ont pas de deadline
+systématique. Un backend lent peut immobiliser une requête HTTP. Ajouter des
+timeouts par opération (contexte dérivé) et un budget global de requête.
+
+### Résiduel — limitation de débit partielle
+
+La limitation de débit reste partielle (CLI, quelques endpoints). Ajouter un
+rate-limit global par IP/identité au niveau du portail ou de l'ingress.
+
 ## Suivi recommandé
 
 1. Restreindre `image` et les overrides de ressources.

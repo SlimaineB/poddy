@@ -45,6 +45,30 @@ func (s *Server) shareStore() ShareStore {
 	return k8s.NewShareStore(s.Workspaces.Client, s.Workspaces.Namespace, "")
 }
 
+// workspaceShareLister is an optional fast path for stores that can list the
+// shares of one workspace without loading every link.
+type workspaceShareLister interface {
+	ListWorkspace(context.Context, string) ([]k8s.Share, error)
+}
+
+func (s *Server) sharesForWorkspace(ctx context.Context, workspace string) ([]k8s.Share, error) {
+	store := s.shareStore()
+	if lister, ok := store.(workspaceShareLister); ok {
+		return lister.ListWorkspace(ctx, workspace)
+	}
+	all, err := store.Load(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]k8s.Share, 0, len(all))
+	for _, share := range all {
+		if share.Workspace == workspace {
+			out = append(out, share)
+		}
+	}
+	return out, nil
+}
+
 func (s *Server) shareURL(token string) string {
 	if s.RegionMode && s.RegionName != "" {
 		return "/share/" + url.PathEscape(s.RegionName) + "/" + url.PathEscape(token)

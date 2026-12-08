@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"poddy/internal/auth"
+	"poddy/internal/k8s"
 	"poddy/internal/rbac"
 	"poddy/internal/templates"
 )
@@ -115,7 +116,7 @@ func (s *Server) workspaceAllowedAny(r *http.Request, name string, id *identity,
 	if store == nil {
 		return false, nil
 	}
-	state, err := store.Load(r.Context())
+	state, err := k8s.LoadWorkspaceAccess(r.Context(), store, name)
 	if err != nil {
 		return false, err
 	}

@@ -3,6 +3,7 @@ package access
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -31,117 +32,159 @@ func NewPostgres(pool *pgxpool.Pool, namespace string) *Postgres {
 }
 
 func (p *Postgres) Load(ctx context.Context) (AccessState, error) {
+	state, err := p.load(ctx, "")
+	if err != nil {
+		return AccessState{}, err
+	}
+	p.maybePrune(ctx)
+	return state, nil
+}
+
+// LoadWorkspace loads access state for a single workspace without scanning the
+// whole namespace. The portal and bastion use it on hot paths.
+func (p *Postgres) LoadWorkspace(ctx context.Context, workspace string) (AccessState, error) {
+	workspace = strings.TrimSpace(workspace)
+	if workspace == "" {
+		return AccessState{}, nil
+	}
+	return p.load(ctx, workspace)
+}
+
+func (p *Postgres) load(ctx context.Context, workspace string) (AccessState, error) {
 	state := AccessState{}
 	now := time.Now()
 
+	requestWhere := "namespace = $1"
+	requestArgs := []any{p.namespace}
+	if workspace != "" {
+		requestWhere += " AND workspace = $2"
+		requestArgs = append(requestArgs, workspace)
+	}
 	requests, err := p.pool.Query(ctx,
-		`SELECT workspace, actor, requested_at FROM poddy.access_requests WHERE namespace = $1`,
-		p.namespace)
+		`SELECT workspace, actor, requested_at FROM poddy.access_requests WHERE `+requestWhere,
+		requestArgs...)
 	if err != nil {
 		return AccessState{}, fmt.Errorf("load access requests: %w", err)
 	}
 	for requests.Next() {
-		var workspace string
+		var ws string
 		var request AccessRequest
-		if err := requests.Scan(&workspace, &request.Actor, &request.RequestedAt); err != nil {
+		if err := requests.Scan(&ws, &request.Actor, &request.RequestedAt); err != nil {
 			requests.Close()
 			return AccessState{}, fmt.Errorf("scan access request: %w", err)
 		}
 		if state.Requests == nil {
 			state.Requests = map[string]map[string]AccessRequest{}
 		}
-		if state.Requests[workspace] == nil {
-			state.Requests[workspace] = map[string]AccessRequest{}
+		if state.Requests[ws] == nil {
+			state.Requests[ws] = map[string]AccessRequest{}
 		}
-		state.Requests[workspace][request.Actor] = request
+		state.Requests[ws][request.Actor] = request
 	}
 	requests.Close()
 	if err := requests.Err(); err != nil {
 		return AccessState{}, fmt.Errorf("load access requests: %w", err)
 	}
 
+	grantWhere := "namespace = $1 AND expires_at > $2"
+	grantArgs := []any{p.namespace, now}
+	if workspace != "" {
+		grantWhere += " AND workspace = $3"
+		grantArgs = append(grantArgs, workspace)
+	}
 	grants, err := p.pool.Query(ctx,
 		`SELECT workspace, actor, approved_by, approved_at, expires_at
-		 FROM poddy.access_grants WHERE namespace = $1 AND expires_at > $2`,
-		p.namespace, now)
+		 FROM poddy.access_grants WHERE `+grantWhere,
+		grantArgs...)
 	if err != nil {
 		return AccessState{}, fmt.Errorf("load access grants: %w", err)
 	}
 	for grants.Next() {
-		var workspace string
+		var ws string
 		var grant AccessGrant
-		if err := grants.Scan(&workspace, &grant.Actor, &grant.ApprovedBy, &grant.ApprovedAt, &grant.ExpiresAt); err != nil {
+		if err := grants.Scan(&ws, &grant.Actor, &grant.ApprovedBy, &grant.ApprovedAt, &grant.ExpiresAt); err != nil {
 			grants.Close()
 			return AccessState{}, fmt.Errorf("scan access grant: %w", err)
 		}
 		if state.Grants == nil {
 			state.Grants = map[string]map[string]AccessGrant{}
 		}
-		if state.Grants[workspace] == nil {
-			state.Grants[workspace] = map[string]AccessGrant{}
+		if state.Grants[ws] == nil {
+			state.Grants[ws] = map[string]AccessGrant{}
 		}
-		state.Grants[workspace][grant.Actor] = grant
+		state.Grants[ws][grant.Actor] = grant
 	}
 	grants.Close()
 	if err := grants.Err(); err != nil {
 		return AccessState{}, fmt.Errorf("load access grants: %w", err)
 	}
 
+	shareWhere := "namespace = $1"
+	shareArgs := []any{p.namespace}
+	if workspace != "" {
+		shareWhere += " AND workspace = $2"
+		shareArgs = append(shareArgs, workspace)
+	}
 	shares, err := p.pool.Query(ctx,
 		`SELECT workspace, actor, shared_by, shared_at
-		 FROM poddy.access_shares WHERE namespace = $1`,
-		p.namespace)
+		 FROM poddy.access_shares WHERE `+shareWhere,
+		shareArgs...)
 	if err != nil {
 		return AccessState{}, fmt.Errorf("load access shares: %w", err)
 	}
 	for shares.Next() {
-		var workspace string
+		var ws string
 		var share AccessShare
-		if err := shares.Scan(&workspace, &share.Actor, &share.SharedBy, &share.SharedAt); err != nil {
+		if err := shares.Scan(&ws, &share.Actor, &share.SharedBy, &share.SharedAt); err != nil {
 			shares.Close()
 			return AccessState{}, fmt.Errorf("scan access share: %w", err)
 		}
 		if state.Shares == nil {
 			state.Shares = map[string]map[string]AccessShare{}
 		}
-		if state.Shares[workspace] == nil {
-			state.Shares[workspace] = map[string]AccessShare{}
+		if state.Shares[ws] == nil {
+			state.Shares[ws] = map[string]AccessShare{}
 		}
-		state.Shares[workspace][share.Actor] = share
+		state.Shares[ws][share.Actor] = share
 	}
 	shares.Close()
 	if err := shares.Err(); err != nil {
 		return AccessState{}, fmt.Errorf("load access shares: %w", err)
 	}
 
+	presenceWhere := "namespace = $1 AND last_seen > $2"
+	presenceArgs := []any{p.namespace, now.Add(-DefaultPresenceTTL)}
+	if workspace != "" {
+		presenceWhere += " AND workspace = $3"
+		presenceArgs = append(presenceArgs, workspace)
+	}
 	presence, err := p.pool.Query(ctx,
 		`SELECT workspace, session, actor, kind, since, last_seen
-		 FROM poddy.access_presence WHERE namespace = $1 AND last_seen > $2`,
-		p.namespace, now.Add(-DefaultPresenceTTL))
+		 FROM poddy.access_presence WHERE `+presenceWhere,
+		presenceArgs...)
 	if err != nil {
 		return AccessState{}, fmt.Errorf("load access presence: %w", err)
 	}
 	for presence.Next() {
-		var workspace, session string
+		var ws, session string
 		var entry Presence
-		if err := presence.Scan(&workspace, &session, &entry.Actor, &entry.Kind, &entry.Since, &entry.LastSeen); err != nil {
+		if err := presence.Scan(&ws, &session, &entry.Actor, &entry.Kind, &entry.Since, &entry.LastSeen); err != nil {
 			presence.Close()
 			return AccessState{}, fmt.Errorf("scan access presence: %w", err)
 		}
 		if state.Presence == nil {
 			state.Presence = map[string]map[string]Presence{}
 		}
-		if state.Presence[workspace] == nil {
-			state.Presence[workspace] = map[string]Presence{}
+		if state.Presence[ws] == nil {
+			state.Presence[ws] = map[string]Presence{}
 		}
-		state.Presence[workspace][session] = entry
+		state.Presence[ws][session] = entry
 	}
 	presence.Close()
 	if err := presence.Err(); err != nil {
 		return AccessState{}, fmt.Errorf("load access presence: %w", err)
 	}
 
-	p.maybePrune(ctx)
 	return state, nil
 }
 

@@ -20,6 +20,8 @@ type PostgresStore struct {
 	mirror    *Store
 	mu        sync.Mutex
 	reconcile sync.Once
+	ensureMu  sync.Mutex
+	ensured   bool
 }
 
 // NewPostgres returns a PostgreSQL-backed RBAC store. When the database has no
@@ -30,7 +32,7 @@ func NewPostgres(pool *pgxpool.Pool, namespace string, mirror *Store) *PostgresS
 
 // Load returns the authoritative RBAC document.
 func (s *PostgresStore) Load(ctx context.Context) (Config, error) {
-	if err := s.ensure(ctx); err != nil {
+	if err := s.ensureOnce(ctx); err != nil {
 		return Config{}, err
 	}
 	cfg, _, err := s.load(ctx)
@@ -39,6 +41,21 @@ func (s *PostgresStore) Load(ctx context.Context) (Config, error) {
 	}
 	s.reconcileMirror(ctx, cfg)
 	return cfg, nil
+}
+
+// ensureOnce seeds the tenant and document at most once per process, so the
+// common Load path does not issue an INSERT and an EXISTS on every request.
+func (s *PostgresStore) ensureOnce(ctx context.Context) error {
+	s.ensureMu.Lock()
+	defer s.ensureMu.Unlock()
+	if s.ensured {
+		return nil
+	}
+	if err := s.ensure(ctx); err != nil {
+		return err
+	}
+	s.ensured = true
+	return nil
 }
 
 // Update applies mutate under a row lock and writes the result to PostgreSQL.

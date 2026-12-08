@@ -30,6 +30,13 @@ func (s *Store) Load(ctx context.Context) (access.AccessState, error) {
 	return state, err
 }
 
+func (s *Store) LoadWorkspace(ctx context.Context, workspace string) (access.AccessState, error) {
+	var state access.AccessState
+	path := "/api/internal/region/access?workspace=" + url.QueryEscape(workspace)
+	err := s.client.DoJSON(ctx, http.MethodGet, path, s.identity, nil, &state)
+	return state, err
+}
+
 func (s *Store) Request(ctx context.Context, workspace, actor string) (bool, error) {
 	var out struct {
 		Granted bool `json:"granted"`

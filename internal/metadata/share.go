@@ -69,6 +69,38 @@ func (s *ShareStore) Load(ctx context.Context) (map[string]k8s.Share, error) {
 	return shares, nil
 }
 
+// ListWorkspace returns the share links of one workspace without scanning the
+// whole namespace.
+func (s *ShareStore) ListWorkspace(ctx context.Context, workspace string) ([]k8s.Share, error) {
+	if err := s.ensureSeeded(ctx); err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT token_ciphertext, workspace, port, path, access, created_by,
+			created_at, updated_at
+		FROM poddy.share_links
+		WHERE namespace = $1 AND workspace = $2`,
+		s.namespace, workspace,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list workspace shares: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]k8s.Share, 0)
+	for rows.Next() {
+		share, err := s.scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, share)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list workspace shares: %w", err)
+	}
+	return out, nil
+}
+
 // GetByToken returns a share from its raw token.
 func (s *ShareStore) GetByToken(ctx context.Context, token string) (k8s.Share, bool, error) {
 	if token == "" {

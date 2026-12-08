@@ -76,6 +76,20 @@ func (s *ShareStore) Load(ctx context.Context) (map[string]Share, error) {
 	return shares, nil
 }
 
+func (s *ShareStore) ListWorkspace(ctx context.Context, workspace string) ([]Share, error) {
+	shares, err := s.Load(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Share, 0, len(shares))
+	for _, share := range shares {
+		if share.Workspace == workspace {
+			out = append(out, share)
+		}
+	}
+	return out, nil
+}
+
 func (s *ShareStore) GetByToken(ctx context.Context, token string) (Share, bool, error) {
 	shares, err := s.Load(ctx)
 	if err != nil {

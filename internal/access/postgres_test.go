@@ -121,6 +121,22 @@ func TestPostgresAccessStore(t *testing.T) {
 	if err := store.Share(ctx, "demo", "bob@example.com", "alice@example.com"); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.Share(ctx, "other", "carol@example.com", "alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	targeted, err := access.LoadWorkspace(ctx, store, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := targeted.Share("other", "carol@example.com"); ok {
+		t.Fatal("targeted load leaked another workspace")
+	}
+	if _, ok := targeted.Share("demo", "bob@example.com"); !ok {
+		t.Fatal("targeted load missed the workspace share")
+	}
+	if err := store.DeleteWorkspace(ctx, "other"); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.DeleteWorkspace(ctx, "demo"); err != nil {
 		t.Fatal(err)
 	}

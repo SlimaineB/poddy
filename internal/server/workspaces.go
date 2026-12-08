@@ -373,6 +373,14 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 	if s.RegionMode && s.HubURL != "" {
 		req.PortalURL = s.HubURL
 	}
+	if !s.RegionMode && s.RBAC != nil && !s.isAdmin(id, cfg) && s.Quota != nil {
+		release, lockErr := s.lockQuota(r.Context(), id, cfg)
+		if lockErr != nil {
+			http.Error(w, "quota: "+lockErr.Error(), http.StatusInternalServerError)
+			return
+		}
+		defer release()
+	}
 	quotaCheck, err := s.quotaGuard(r.Context(), id, cfg)
 	if err != nil {
 		http.Error(w, "quota: "+err.Error(), http.StatusInternalServerError)

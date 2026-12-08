@@ -35,6 +35,39 @@ func writeQuotaError(w http.ResponseWriter, err error) {
 	http.Error(w, err.Error(), http.StatusBadRequest)
 }
 
+// lockQuota serializes creates for one user and their teams so the quota check
+// and the workspace creation are atomic. Keys are acquired in sorted order to
+// avoid deadlocks.
+func (s *Server) lockQuota(ctx context.Context, id *identity, cfg rbac.Config) (func(), error) {
+	locker, ok := s.Quota.(quota.Locker)
+	if !ok {
+		return func() {}, nil
+	}
+	identity := rbacIdentity(id.User)
+	keys := []string{"user:" + ownerID(id.User)}
+	for _, team := range cfg.TeamNames() {
+		if cfg.InTeam(team, identity) {
+			keys = append(keys, "team:"+team)
+		}
+	}
+	sort.Strings(keys)
+	releases := make([]func(), 0, len(keys))
+	releaseAll := func() {
+		for i := len(releases) - 1; i >= 0; i-- {
+			releases[i]()
+		}
+	}
+	for _, key := range keys {
+		release, err := locker.Lock(ctx, key)
+		if err != nil {
+			releaseAll()
+			return nil, err
+		}
+		releases = append(releases, release)
+	}
+	return releaseAll, nil
+}
+
 func (s *Server) quotaGuard(ctx context.Context, id *identity, cfg rbac.Config) (func(k8s.ResourceUsage) error, error) {
 	if s.RegionMode || s.RBAC == nil || s.isAdmin(id, cfg) || s.Quota == nil {
 		return nil, nil

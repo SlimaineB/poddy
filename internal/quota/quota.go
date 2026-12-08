@@ -24,6 +24,13 @@ type Store interface {
 	DeleteTeamQuota(ctx context.Context, team string) error
 }
 
+// Locker serializes quota checks and workspace creation for one key. Stores
+// that can coordinate across replicas (PostgreSQL) implement it so concurrent
+// creates cannot overcommit the same user or team.
+type Locker interface {
+	Lock(ctx context.Context, key string) (func(), error)
+}
+
 // Effective resolves the quota of a user from stored overrides and the team
 // memberships in the RBAC configuration.
 func Effective(ctx context.Context, store Store, cfg rbac.Config, id rbac.Identity) (rbac.Quota, error) {
@@ -40,14 +47,39 @@ func Effective(ctx context.Context, store Store, cfg rbac.Config, id rbac.Identi
 
 // Memory is an in-process Store.
 type Memory struct {
-	mu    sync.RWMutex
-	users map[string]rbac.Quota
-	teams map[string]rbac.Quota
+	mu     sync.RWMutex
+	users  map[string]rbac.Quota
+	teams  map[string]rbac.Quota
+	locks  map[string]chan struct{}
+	lockMu sync.Mutex
 }
 
 // NewMemory returns an empty in-memory quota store.
 func NewMemory() *Memory {
-	return &Memory{users: map[string]rbac.Quota{}, teams: map[string]rbac.Quota{}}
+	return &Memory{
+		users: map[string]rbac.Quota{},
+		teams: map[string]rbac.Quota{},
+		locks: map[string]chan struct{}{},
+	}
+}
+
+// Lock serializes quota checks in a single process.
+func (m *Memory) Lock(ctx context.Context, key string) (func(), error) {
+	m.lockMu.Lock()
+	ch, ok := m.locks[key]
+	if !ok {
+		ch = make(chan struct{}, 1)
+		ch <- struct{}{}
+		m.locks[key] = ch
+	}
+	m.lockMu.Unlock()
+
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-ch:
+	}
+	return func() { ch <- struct{}{} }, nil
 }
 
 func (m *Memory) UserQuotas(context.Context) (map[string]rbac.Quota, error) {

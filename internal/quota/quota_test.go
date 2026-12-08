@@ -3,6 +3,7 @@ package quota_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"poddy/internal/quota"
 	"poddy/internal/rbac"
@@ -89,5 +90,38 @@ func TestEffectiveUsesStoreAndMembership(t *testing.T) {
 	}
 	if !carol.IsZero() {
 		t.Fatalf("carol should be unlimited: %+v", carol)
+	}
+}
+
+func TestMemoryLockSerializes(t *testing.T) {
+	ctx := context.Background()
+	store := quota.NewMemory()
+	release, err := store.Lock(ctx, "user:alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	acquired := make(chan struct{})
+	go func() {
+		release, err := store.Lock(ctx, "user:alice")
+		if err != nil {
+			t.Error(err)
+			close(acquired)
+			return
+		}
+		release()
+		close(acquired)
+	}()
+
+	select {
+	case <-acquired:
+		t.Fatal("second lock acquired while first held")
+	case <-time.After(50 * time.Millisecond):
+	}
+	release()
+	select {
+	case <-acquired:
+	case <-time.After(time.Second):
+		t.Fatal("second lock not acquired after release")
 	}
 }

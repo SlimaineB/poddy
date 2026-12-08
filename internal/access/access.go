@@ -99,6 +99,46 @@ type Store interface {
 	DeleteWorkspace(ctx context.Context, workspace string) error
 }
 
+// WorkspaceLoader is an optional fast path for stores that can load one
+// workspace without scanning the whole namespace.
+type WorkspaceLoader interface {
+	LoadWorkspace(ctx context.Context, workspace string) (AccessState, error)
+}
+
+// LoadWorkspace loads only one workspace, falling back to a full load for
+// stores that do not implement WorkspaceLoader.
+func LoadWorkspace(ctx context.Context, store Store, workspace string) (AccessState, error) {
+	if store == nil {
+		return AccessState{}, nil
+	}
+	if loader, ok := store.(WorkspaceLoader); ok {
+		return loader.LoadWorkspace(ctx, workspace)
+	}
+	state, err := store.Load(ctx)
+	if err != nil {
+		return AccessState{}, err
+	}
+	return state.Workspace(workspace), nil
+}
+
+// Workspace returns a copy of the state restricted to one workspace.
+func (state AccessState) Workspace(workspace string) AccessState {
+	out := AccessState{}
+	if requests, ok := state.Requests[workspace]; ok {
+		out.Requests = map[string]map[string]AccessRequest{workspace: requests}
+	}
+	if grants, ok := state.Grants[workspace]; ok {
+		out.Grants = map[string]map[string]AccessGrant{workspace: grants}
+	}
+	if shares, ok := state.Shares[workspace]; ok {
+		out.Shares = map[string]map[string]AccessShare{workspace: shares}
+	}
+	if presence, ok := state.Presence[workspace]; ok {
+		out.Presence = map[string]map[string]Presence{workspace: presence}
+	}
+	return out
+}
+
 // NewPresenceID returns an opaque, unguessable session identifier.
 func NewPresenceID() (string, error) {
 	var data [16]byte
@@ -294,6 +334,14 @@ func (m *Memory) Load(_ context.Context) (AccessState, error) {
 	state := m.state.clone()
 	state.Prune(time.Now())
 	return state, nil
+}
+
+func (m *Memory) LoadWorkspace(_ context.Context, workspace string) (AccessState, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	state := m.state.clone()
+	state.Prune(time.Now())
+	return state.Workspace(workspace), nil
 }
 
 func (m *Memory) update(mutate func(*AccessState) error) error {

@@ -11,6 +11,7 @@ import (
 
 	"poddy/internal/auth"
 	"poddy/internal/externalauth"
+	"poddy/internal/k8s"
 	"poddy/internal/metadata"
 	"poddy/internal/templates"
 )
@@ -404,7 +405,7 @@ func (s *Server) workspaceAuth(w http.ResponseWriter, r *http.Request) (string, 
 // shared it must not be usable to fetch the owner's OAuth tokens.
 func (s *Server) workspaceShared(ctx context.Context, name string) (bool, error) {
 	if store := s.accessStore(); store != nil {
-		state, err := store.Load(ctx)
+		state, err := k8s.LoadWorkspaceAccess(ctx, store, name)
 		if err != nil {
 			return false, err
 		}
@@ -413,14 +414,12 @@ func (s *Server) workspaceShared(ctx context.Context, name string) (bool, error)
 		}
 	}
 	if s.Shares != nil || s.Workspaces != nil {
-		shares, err := s.shareStore().Load(ctx)
+		shares, err := s.sharesForWorkspace(ctx, name)
 		if err != nil {
 			return false, err
 		}
-		for _, share := range shares {
-			if share.Workspace == name {
-				return true, nil
-			}
+		if len(shares) > 0 {
+			return true, nil
 		}
 	}
 	return false, nil

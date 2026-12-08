@@ -100,7 +100,7 @@ func (s *Server) interactiveAccess(r *http.Request, name string, id *identity, c
 		}
 		return decision, apierrors.NewServiceUnavailable("access store is unavailable")
 	}
-	state, err := store.Load(r.Context())
+	state, err := k8s.LoadWorkspaceAccess(r.Context(), store, name)
 	if err != nil {
 		return decision, err
 	}
@@ -154,7 +154,7 @@ func (s *Server) workspaceAccessInfoFor(ctx context.Context, name, owner string,
 	if store == nil {
 		return nil, apierrors.NewServiceUnavailable("access store is unavailable")
 	}
-	state, err := store.Load(ctx)
+	state, err := k8s.LoadWorkspaceAccess(ctx, store, name)
 	if err != nil {
 		return nil, err
 	}

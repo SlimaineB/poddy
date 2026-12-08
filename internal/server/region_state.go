@@ -43,7 +43,14 @@ func (s *Server) regionAccessState(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	state, err := store.Load(r.Context())
+	workspace := r.URL.Query().Get("workspace")
+	var state access.AccessState
+	var err error
+	if workspace != "" {
+		state, err = access.LoadWorkspace(r.Context(), store, workspace)
+	} else {
+		state, err = store.Load(r.Context())
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

@@ -68,16 +68,14 @@ func (s *Server) workspacePorts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	shares, err := s.shareStore().Load(r.Context())
+	shares, err := s.sharesForWorkspace(r.Context(), name)
 	if err != nil {
 		log.Printf("workspace shares %s: %v", strings.ReplaceAll(strings.ReplaceAll(name, "\n", " "), "\r", " "), strings.ReplaceAll(strings.ReplaceAll(err.Error(), "\n", " "), "\r", " "))
-		shares = map[string]k8s.Share{}
+		shares = nil
 	}
 	shareByPath := map[string]k8s.Share{}
 	for _, share := range shares {
-		if share.Workspace == name {
-			shareByPath[share.Path] = share
-		}
+		shareByPath[share.Path] = share
 	}
 
 	out := make([]workspacePort, 0, len(ports))

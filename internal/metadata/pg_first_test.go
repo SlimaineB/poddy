@@ -247,6 +247,31 @@ func TestPostgresFirstStores(t *testing.T) {
 			t.Fatalf("get target: %+v found=%v err=%v", got, found, err)
 		}
 
+		if err := store.Set(ctx, k8s.Share{
+			Token:     "other-share-token",
+			Workspace: "other",
+			Port:      3001,
+			Path:      "/other/3001",
+			Access:    k8s.ShareAccessInternal,
+			CreatedAt: time.Now().UTC(),
+			UpdatedAt: time.Now().UTC(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		targeted, err := store.ListWorkspace(ctx, "demo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(targeted) != 1 || targeted[0].Workspace != "demo" {
+			t.Fatalf("list workspace shares = %+v", targeted)
+		}
+		if missing, err := store.ListWorkspace(ctx, "missing"); err != nil || len(missing) != 0 {
+			t.Fatalf("missing shares = %+v err=%v", missing, err)
+		}
+		if err := store.DeleteWorkspace(ctx, "other"); err != nil {
+			t.Fatal(err)
+		}
+
 		var hash string
 		var ciphertext []byte
 		if err := pg.pool.QueryRow(ctx, `

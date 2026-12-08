@@ -90,3 +90,28 @@ func TestNewShareToken(t *testing.T) {
 		t.Fatalf("tokens = %q %q", first, second)
 	}
 }
+
+func TestShareStoreListWorkspace(t *testing.T) {
+	store := NewShareStore(fake.NewClientset(), "poddy", "")
+	ctx := context.Background()
+	now := time.Now().UTC()
+	for _, share := range []Share{
+		{Token: "a", Workspace: "demo", Path: "/a", Access: ShareAccessInternal, CreatedAt: now, UpdatedAt: now},
+		{Token: "b", Workspace: "other", Path: "/b", Access: ShareAccessInternal, CreatedAt: now, UpdatedAt: now},
+	} {
+		if err := store.Set(ctx, share); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shares, err := store.ListWorkspace(ctx, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(shares) != 1 || shares[0].Token != "a" {
+		t.Fatalf("shares = %+v", shares)
+	}
+	empty, err := store.ListWorkspace(ctx, "missing")
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty = %+v err=%v", empty, err)
+	}
+}

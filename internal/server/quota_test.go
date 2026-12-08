@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"poddy/internal/auth"
@@ -85,6 +86,45 @@ func TestQuotaEnforcedOnCreate(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "workspace quota exceeded") {
 		t.Fatalf("quota error = %s", rec.Body.String())
+	}
+}
+
+func TestQuotaConcurrentCreates(t *testing.T) {
+	s := newRBACServer(t, rbac.Config{Admins: []string{"admin@example.com"}})
+	if err := s.Quota.SetUserQuota(t.Context(), "alice@example.com", rbac.Quota{MaxWorkspaces: serverQuotaIntPtr(1)}); err != nil {
+		t.Fatal(err)
+	}
+	alice := sessionFor(t, s, auth.User{Username: "alice", Email: "alice@example.com"})
+
+	start := make(chan struct{})
+	codes := make(chan int, 2)
+	var wg sync.WaitGroup
+	for _, name := range []string{"one", "two"} {
+		wg.Add(1)
+		go func(name string) {
+			defer wg.Done()
+			<-start
+			rec := requestAs(t, s, alice, http.MethodPost, "/api/workspaces", map[string]any{"name": name, "template": "base"})
+			codes <- rec.Code
+		}(name)
+	}
+	close(start)
+	wg.Wait()
+	close(codes)
+
+	created, conflict := 0, 0
+	for code := range codes {
+		switch code {
+		case http.StatusCreated:
+			created++
+		case http.StatusConflict:
+			conflict++
+		default:
+			t.Fatalf("unexpected status %d", code)
+		}
+	}
+	if created != 1 || conflict != 1 {
+		t.Fatalf("created=%d conflict=%d", created, conflict)
 	}
 }
 
