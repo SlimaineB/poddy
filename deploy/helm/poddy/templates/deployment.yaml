@@ -164,6 +164,8 @@ spec:
                   fieldPath: metadata.name
             - name: PODDY_STORAGE_CLASS
               value: {{ .Values.workspace.storageClass | quote }}
+            - name: PODDY_STORAGE_CLASSES
+              value: {{ join "," .Values.workspace.storageClasses | quote }}
             - name: PODDY_IMAGE_REGISTRY
               value: {{ .Values.workspace.imageRegistry | quote }}
             - name: PODDY_IMAGE_REGISTRY_MAP

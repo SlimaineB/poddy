@@ -417,6 +417,12 @@
         "storageClass": {
           "type": "string"
         },
+        "storageClasses": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "imageRegistry": {
           "type": "string"
         },

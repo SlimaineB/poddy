@@ -242,6 +242,27 @@ func TestExternalAuthEndToEnd(t *testing.T) {
 	if tokenBody.AccessToken != "ext-access" {
 		t.Fatalf("CLI token = %+v", tokenBody)
 	}
+
+	if err := s.Access.Share(context.Background(), "alice-extws", "bob", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/workspaces/alice-extws/external-auth/mock/token", nil)
+	req.Header.Set(workspaceAuthHeader, workspaceToken)
+	sharedRec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(sharedRec, req)
+	if sharedRec.Code != http.StatusForbidden {
+		t.Fatalf("shared workspace token status = %d, body = %s", sharedRec.Code, sharedRec.Body.String())
+	}
+	if err := s.Access.Unshare(context.Background(), "alice-extws", "bob"); err != nil {
+		t.Fatal(err)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/workspaces/alice-extws/external-auth/mock/token", nil)
+	req.Header.Set(workspaceAuthHeader, workspaceToken)
+	unsharedRec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(unsharedRec, req)
+	if unsharedRec.Code != http.StatusOK {
+		t.Fatalf("unshared workspace token status = %d, body = %s", unsharedRec.Code, unsharedRec.Body.String())
+	}
 }
 
 func newExternalAuthTestServer(t *testing.T) (*Server, *httptest.Server) {

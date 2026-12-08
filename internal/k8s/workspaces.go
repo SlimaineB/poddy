@@ -147,30 +147,31 @@ type ExternalAuthFunc func(ctx context.Context, owner, workspace, portalURL stri
 type WorkspaceTokenFunc func(workspace, owner string) (string, error)
 
 type Manager struct {
-	Client              kubernetes.Interface
-	Rest                *rest.Config
-	Namespace           string
-	Templates           *templates.Catalog
-	DefaultTemplate     string
-	DefaultStorageClass string
-	ImageRegistry       string
-	ImageRegistryMap    map[string]string
-	ImagePullSecrets    []string
-	AuthorizedKeys      []string
-	SSHKeys             sshkeys.Keyring
-	SSHCA               *sshca.CA
-	SSHRequireAgent     bool
-	StateConfigMap      string
-	InstanceID          string
-	PortalURL           string
-	Region              string
-	HelperImage         string
-	ExternalAuth        ExternalAuthFunc
-	Environment         EnvironmentFunc
-	Dotfiles            DotfilesFunc
-	AgentURL            string
-	AgentToken          WorkspaceTokenFunc
-	AgentTokenTTL       time.Duration
+	Client                kubernetes.Interface
+	Rest                  *rest.Config
+	Namespace             string
+	Templates             *templates.Catalog
+	DefaultTemplate       string
+	DefaultStorageClass   string
+	AllowedStorageClasses []string
+	ImageRegistry         string
+	ImageRegistryMap      map[string]string
+	ImagePullSecrets      []string
+	AuthorizedKeys        []string
+	SSHKeys               sshkeys.Keyring
+	SSHCA                 *sshca.CA
+	SSHRequireAgent       bool
+	StateConfigMap        string
+	InstanceID            string
+	PortalURL             string
+	Region                string
+	HelperImage           string
+	ExternalAuth          ExternalAuthFunc
+	Environment           EnvironmentFunc
+	Dotfiles              DotfilesFunc
+	AgentURL              string
+	AgentToken            WorkspaceTokenFunc
+	AgentTokenTTL         time.Duration
 
 	stateOnce sync.Once
 	state     *StateStore
@@ -541,6 +542,25 @@ type resolvedCreate struct {
 	pod           *corev1.Pod
 }
 
+// validateStorageClass enforces the operator-configured StorageClass allowlist.
+// The admin default is always trusted; when no allowlist is configured, any
+// explicit class is rejected so users cannot pick arbitrary cluster resources.
+func (m *Manager) validateStorageClass(storageClass string) error {
+	storageClass = strings.TrimSpace(storageClass)
+	if storageClass == "" {
+		return nil
+	}
+	if m.DefaultStorageClass != "" && storageClass == m.DefaultStorageClass {
+		return nil
+	}
+	for _, allowed := range m.AllowedStorageClasses {
+		if storageClass == strings.TrimSpace(allowed) {
+			return nil
+		}
+	}
+	return fmt.Errorf("storageClass %q is not allowed", storageClass)
+}
+
 func (m *Manager) resolveCreate(req CreateRequest) (resolvedCreate, error) {
 	if m.Templates == nil {
 		return resolvedCreate{}, fmt.Errorf("template catalog is not configured")
@@ -588,6 +608,9 @@ func (m *Manager) resolveTemplate(req CreateRequest, templateName string, tmpl *
 			params = map[string]string{}
 		}
 		params["storageClass"] = m.DefaultStorageClass
+	}
+	if err := m.validateStorageClass(params["storageClass"]); err != nil {
+		return resolvedCreate{}, err
 	}
 	storage := params["storage"]
 

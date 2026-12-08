@@ -173,6 +173,10 @@ workspace:
   # Default StorageClass for workspace home volumes when the template leaves
   # its storageClass parameter empty. Empty uses the cluster default.
   storageClass: ""
+  # Optional allowlist of StorageClasses users may select per workspace. When
+  # empty, every explicit storageClass is rejected; only the cluster default or
+  # the workspace.storageClass above is used.
+  storageClasses: []
   # Registry mirror for workspace and sidecar images. The registry must expose
   # the same image paths, for example mirror.example.com/slimaineb/....
   imageRegistry: ""

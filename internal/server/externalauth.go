@@ -1,11 +1,13 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"poddy/internal/auth"
 	"poddy/internal/externalauth"
@@ -385,7 +387,43 @@ func (s *Server) workspaceAuth(w http.ResponseWriter, r *http.Request) (string, 
 		http.Error(w, "workspace not found", http.StatusNotFound)
 		return "", nil, false
 	}
+	shared, err := s.workspaceShared(r.Context(), name)
+	if err != nil {
+		http.Error(w, "external auth: "+err.Error(), http.StatusInternalServerError)
+		return "", nil, false
+	}
+	if shared {
+		http.Error(w, "external auth is disabled while the workspace is shared", http.StatusForbidden)
+		return "", nil, false
+	}
 	return owner, requirements, true
+}
+
+// workspaceShared reports whether a workspace is reachable by anyone other than
+// its owner. The workspace agent token is owner-scoped, so while a workspace is
+// shared it must not be usable to fetch the owner's OAuth tokens.
+func (s *Server) workspaceShared(ctx context.Context, name string) (bool, error) {
+	if store := s.accessStore(); store != nil {
+		state, err := store.Load(ctx)
+		if err != nil {
+			return false, err
+		}
+		if len(state.WorkspaceShares(name)) > 0 || len(state.ActiveGrants(name, time.Now())) > 0 {
+			return true, nil
+		}
+	}
+	if s.Shares != nil || s.Workspaces != nil {
+		shares, err := s.shareStore().Load(ctx)
+		if err != nil {
+			return false, err
+		}
+		for _, share := range shares {
+			if share.Workspace == name {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 func (s *Server) workspaceRequirements(r *http.Request, name string) ([]templates.ExternalAuth, error) {

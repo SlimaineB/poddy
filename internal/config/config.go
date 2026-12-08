@@ -37,6 +37,7 @@ type Config struct {
 	TemplatesDir              string
 	DefaultTemplate           string
 	StorageClass              string
+	StorageClasses            string
 	ImageRegistry             string
 	ImageRegistryMapRaw       string
 	ImageRegistryMap          map[string]string
@@ -145,6 +146,7 @@ func Load(args []string) (Config, error) {
 		TemplatesDir:              os.Getenv("PODDY_TEMPLATES_DIR"),
 		DefaultTemplate:           env("PODDY_TEMPLATE", "base"),
 		StorageClass:              os.Getenv("PODDY_STORAGE_CLASS"),
+		StorageClasses:            os.Getenv("PODDY_STORAGE_CLASSES"),
 		ImageRegistry:             os.Getenv("PODDY_IMAGE_REGISTRY"),
 		ImageRegistryMapRaw:       os.Getenv("PODDY_IMAGE_REGISTRY_MAP"),
 		WorkspaceImagePullSecrets: os.Getenv("PODDY_WORKSPACE_IMAGE_PULL_SECRETS"),
@@ -249,6 +251,7 @@ func Load(args []string) (Config, error) {
 	fs.StringVar(&cfg.TemplatesDir, "templates-dir", cfg.TemplatesDir, "extra workspace templates directory")
 	fs.StringVar(&cfg.DefaultTemplate, "template", cfg.DefaultTemplate, "default workspace template")
 	fs.StringVar(&cfg.StorageClass, "storage-class", cfg.StorageClass, "default StorageClass for workspace home volumes")
+	fs.StringVar(&cfg.StorageClasses, "storage-classes", cfg.StorageClasses, "comma-separated allowlist of StorageClasses users may select (empty rejects every explicit class)")
 	fs.StringVar(&cfg.ImageRegistry, "image-registry", cfg.ImageRegistry, "registry mirror applied to workspace and sidecar images")
 	fs.StringVar(&cfg.ImageRegistryMapRaw, "image-registry-map", cfg.ImageRegistryMapRaw, "per-host registry mirrors (JSON object or host=target pairs)")
 	fs.StringVar(&cfg.WorkspaceImagePullSecrets, "workspace-image-pull-secrets", cfg.WorkspaceImagePullSecrets, "comma-separated imagePullSecrets applied to workspace pods")

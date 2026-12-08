@@ -14,6 +14,9 @@ import (
 )
 
 func (m *Manager) createPVC(ctx context.Context, name, templateName, storage, storageClass string) (bool, error) {
+	if err := m.validateStorageClass(storageClass); err != nil {
+		return false, err
+	}
 	quantity, err := resource.ParseQuantity(storage)
 	if err != nil {
 		return false, fmt.Errorf("invalid storage %q: %w", storage, err)
