@@ -29,14 +29,15 @@ const (
 var (
 	envName  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	reserved = map[string]bool{
-		"GIT_ASKPASS":             true,
-		"GIT_TERMINAL_PROMPT":     true,
-		"PODDY_AGENT_TOKEN":       true,
-		"PODDY_AGENT_URL":         true,
-		"PODDY_EXTERNAL_AUTH_IDS": true,
-		"PODDY_PORTAL_URL":        true,
-		"PODDY_WORKSPACE_NAME":    true,
-		"PODDY_WORKSPACE_TOKEN":   true,
+		"GIT_ASKPASS":              true,
+		"GIT_TERMINAL_PROMPT":      true,
+		"PODDY_AGENT_REFRESH_FILE": true,
+		"PODDY_AGENT_TOKEN":        true,
+		"PODDY_AGENT_TOKEN_FILE":   true,
+		"PODDY_AGENT_URL":          true,
+		"PODDY_EXTERNAL_AUTH_IDS":  true,
+		"PODDY_PORTAL_URL":         true,
+		"PODDY_WORKSPACE_NAME":     true,
 	}
 )
 

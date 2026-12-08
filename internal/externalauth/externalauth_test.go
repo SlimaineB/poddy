@@ -178,18 +178,3 @@ func TestPrepareAndGitCredentials(t *testing.T) {
 		t.Fatalf("userinfo prompt: %v", err)
 	}
 }
-
-func TestWorkspaceToken(t *testing.T) {
-	manager := NewManager(nil, nil, "secret")
-	token, err := manager.SignWorkspace("demo", "alice@example.com")
-	if err != nil {
-		t.Fatal(err)
-	}
-	owner, err := manager.VerifyWorkspace(token, "demo")
-	if err != nil || owner != "alice@example.com" {
-		t.Fatalf("owner=%q err=%v", owner, err)
-	}
-	if _, err := manager.VerifyWorkspace(token, "other"); err == nil {
-		t.Fatal("expected workspace mismatch")
-	}
-}

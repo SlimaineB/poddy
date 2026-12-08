@@ -10,7 +10,7 @@ fi
 # Refresh provider credentials at shell startup so reconnecting an external
 # account does not require restarting the workspace. Git already refreshes via
 # GIT_ASKPASS; this updates the environment for new shells and their children.
-if [ "${PODDY_EXTERNAL_AUTH_REFRESH:-1}" != "0" ] && [ -n "${PODDY_WORKSPACE_TOKEN:-}" ] && command -v poddy >/dev/null 2>&1; then
+if [ "${PODDY_EXTERNAL_AUTH_REFRESH:-1}" != "0" ] && [ -n "${PODDY_PORTAL_URL:-}" ] && [ -n "${PODDY_WORKSPACE_NAME:-}" ] && [ -n "${PODDY_EXTERNAL_AUTH_IDS:-}" ] && command -v poddy >/dev/null 2>&1; then
   if command -v timeout >/dev/null 2>&1; then
     refreshed=$(timeout 3 poddy external-auth env --shell 2>/dev/null) || refreshed=
   else

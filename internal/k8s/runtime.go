@@ -37,9 +37,14 @@ func (m *Manager) applyWorkspaceRuntime(ctx context.Context, pod *corev1.Pod, ow
 	if err := m.applySSHKeys(ctx, pod, name, owner, workspaceUser); err != nil {
 		return fmt.Errorf("SSH keys: %w", err)
 	}
-	if err := m.applyExternalAuth(ctx, pod, owner, name, portalURL, requirements); err != nil {
+	if portalURL == "" {
+		portalURL = m.PortalURL
+	}
+	env, err := m.prepareExternalAuth(ctx, owner, name, portalURL, requirements)
+	if err != nil {
 		return err
 	}
+	applyExternalAuthEnv(pod, name, portalURL, requirements, env)
 	if err := m.applyAgentEnv(ctx, pod, name, owner); err != nil {
 		return fmt.Errorf("workspace agent: %w", err)
 	}

@@ -306,8 +306,7 @@ type ExternalAuthRequest struct {
 }
 
 type ExternalAuthResponse struct {
-	Env   map[string]string `json:"env"`
-	Token string            `json:"token,omitempty"`
+	Env map[string]string `json:"env"`
 }
 
 func (c *Client) FetchExternalAuth(ctx context.Context, req ExternalAuthRequest, identity Identity) (ExternalAuthResponse, error) {

@@ -24,13 +24,14 @@ func (m *Manager) applyAgentEnv(ctx context.Context, pod *corev1.Pod, workspace,
 		return m.deleteAgentTokenSecret(ctx, workspace)
 	}
 
-	removeEnv(container, envAgentURL)
-	removeEnv(container, envAgentToken)
-	removeEnv(container, envAgentTokenFile)
-	removeEnv(container, envAgentRefreshFile)
-	removeAgentTokenSecretMountFromContainer(container)
+	for _, target := range externalAuthContainers(pod) {
+		removeEnv(target, envAgentURL)
+		removeEnv(target, envAgentToken)
+		removeEnv(target, envAgentTokenFile)
+		removeEnv(target, envAgentRefreshFile)
+		removeAgentTokenSecretMountFromContainer(target)
+	}
 
-	setEnv(container, envWorkspaceName, workspace)
 	token, err := m.AgentToken(workspace, owner)
 	if err != nil {
 		return err
@@ -40,11 +41,14 @@ func (m *Manager) applyAgentEnv(ctx context.Context, pod *corev1.Pod, workspace,
 		return err
 	}
 	setEnv(container, envAgentURL, m.AgentURL)
-	setEnvFromSecret(container, envAgentToken, secretName, agentTokenSecretKey)
 	setEnv(container, envAgentTokenFile, agentTokenFile)
-	setEnv(container, envAgentRefreshFile, agentTokenRefreshFile)
-	mountAgentTokenSecret(pod, container, workspace)
 	mountAgentTokenState(pod, container)
+	for _, target := range externalAuthContainers(pod) {
+		setEnv(target, envWorkspaceName, workspace)
+		setEnvFromSecret(target, envAgentToken, secretName, agentTokenSecretKey)
+		setEnv(target, envAgentRefreshFile, agentTokenRefreshFile)
+		mountAgentTokenSecret(pod, target, workspace)
+	}
 	return nil
 }
 
@@ -180,33 +184,17 @@ func removeAgentEnv(pod *corev1.Pod) {
 	}
 }
 
-func (m *Manager) applyExternalAuth(ctx context.Context, pod *corev1.Pod, owner, workspace, portalURL string, requirements []templates.ExternalAuth) error {
+func (m *Manager) prepareExternalAuth(ctx context.Context, owner, workspace, portalURL string, requirements []templates.ExternalAuth) (map[string]string, error) {
 	if m.ExternalAuth == nil || len(requirements) == 0 {
-		return nil
+		return nil, nil
 	}
 	if portalURL == "" {
 		portalURL = m.PortalURL
 	}
-	env, err := m.ExternalAuth(ctx, owner, workspace, portalURL, requirements)
-	if err != nil {
-		return err
-	}
-	token := ""
-	if m.ExternalAuthToken != nil {
-		var tokenErr error
-		token, tokenErr = m.ExternalAuthToken(workspace, owner)
-		if tokenErr != nil {
-			return tokenErr
-		}
-	}
-	applyExternalAuthEnv(pod, owner, workspace, portalURL, requirements, env, token)
-	return nil
+	return m.ExternalAuth(ctx, owner, workspace, portalURL, requirements)
 }
 
-func applyExternalAuthEnv(pod *corev1.Pod, owner, workspace, portalURL string, requirements []templates.ExternalAuth, env map[string]string, token string) {
-	if len(env) == 0 && token == "" {
-		return
-	}
+func applyExternalAuthEnv(pod *corev1.Pod, workspace, portalURL string, requirements []templates.ExternalAuth, env map[string]string) {
 	targets := externalAuthContainers(pod)
 	if len(targets) == 0 {
 		return
@@ -231,36 +219,30 @@ func applyExternalAuthEnv(pod *corev1.Pod, owner, workspace, portalURL string, r
 	if len(ids) > 0 {
 		baseEnv[envExternalAuthIDs] = strings.Join(ids, ",")
 	}
-	if len(baseEnv) > 0 {
-		baseEnv[envGitAskpass] = ""
-		baseEnv[envGitPrompt] = "0"
-	}
-	if token != "" {
-		baseEnv[envWorkspaceToken] = token
-	}
+	git := len(ids) > 0 || len(env) > 0
 	workspacePath := strings.TrimRight(workspacePathFromPod(pod), "/")
 	if workspacePath == "" {
 		workspacePath = WorkspacePath
 	}
 	for _, container := range targets {
-		containerEnv := make(map[string]string, len(baseEnv))
 		for name, value := range baseEnv {
-			containerEnv[name] = value
-		}
-		if len(baseEnv) > 0 {
-			if container.Name == ContainerName {
-				containerEnv[envGitAskpass] = "/usr/local/bin/poddy-git-askpass"
-			} else {
-				containerEnv[envGitAskpass] = workspacePath + "/.local/bin/poddy-git-askpass"
-			}
-		}
-		for name, value := range containerEnv {
 			setEnv(container, name, value)
 		}
+		if git {
+			if container.Name == ContainerName {
+				setEnv(container, envGitAskpass, "/usr/local/bin/poddy-git-askpass")
+			} else {
+				setEnv(container, envGitAskpass, workspacePath+"/.local/bin/poddy-git-askpass")
+			}
+			setEnv(container, envGitPrompt, "0")
+		}
 	}
-	names := make([]string, 0, len(baseEnv))
+	names := make([]string, 0, len(baseEnv)+2)
 	for name := range baseEnv {
 		names = append(names, name)
+	}
+	if git {
+		names = append(names, envGitAskpass, envGitPrompt)
 	}
 	sort.Strings(names)
 	raw, err := json.Marshal(names)
@@ -302,7 +284,6 @@ func stripExternalAuthEnv(spec *corev1.PodSpec, names []string) {
 	remove := map[string]bool{
 		envPortalURL:        true,
 		envWorkspaceName:    true,
-		envWorkspaceToken:   true,
 		envExternalAuthIDs:  true,
 		envGitAskpass:       true,
 		envGitPrompt:        true,

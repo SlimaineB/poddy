@@ -437,46 +437,6 @@ func (m *Manager) GitCredentials(ctx context.Context, user string, requirements 
 	return provider.Username, token.AccessToken, nil
 }
 
-// SignWorkspace returns a bearer token that a workspace can use to ask the
-// portal for refreshed external auth tokens.
-func (m *Manager) SignWorkspace(workspace, owner string) (string, error) {
-	claims := workspaceClaims{
-		Workspace: workspace,
-		Owner:     owner,
-		Expires:   time.Now().Add(30 * 24 * time.Hour).Unix(),
-	}
-	payload, err := json.Marshal(claims)
-	if err != nil {
-		return "", err
-	}
-	return secure.Sign(m.signKey, payload), nil
-}
-
-// VerifyWorkspace validates a workspace bearer token and returns its owner.
-func (m *Manager) VerifyWorkspace(value, workspace string) (string, error) {
-	payload, err := secure.Verify(m.signKey, value)
-	if err != nil {
-		return "", err
-	}
-	var claims workspaceClaims
-	if err := json.Unmarshal(payload, &claims); err != nil {
-		return "", err
-	}
-	if claims.Workspace != workspace {
-		return "", errors.New("workspace token does not match this workspace")
-	}
-	if claims.Expires < time.Now().Unix() {
-		return "", errors.New("workspace token expired")
-	}
-	return claims.Owner, nil
-}
-
-type workspaceClaims struct {
-	Workspace string `json:"workspace"`
-	Owner     string `json:"owner"`
-	Expires   int64  `json:"expires"`
-}
-
 func (m *Manager) oauthConfig(provider *Provider, redirectURL string) oauth2.Config {
 	return oauth2.Config{
 		ClientID:     provider.ClientID,

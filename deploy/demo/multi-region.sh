@@ -290,6 +290,11 @@ kubectl --context "$HUB_CONTEXT" -n "$HUB_NS" create secret generic poddy-extern
   --from-literal=external-auth-key="$EXTERNAL_AUTH_KEY" \
   --dry-run=client -o yaml | apply_hub apply -f - >/dev/null
 
+# One agent signing key for every cluster so a workspace in any region can call
+# the hub with its short-lived workspace credential.
+AGENT_KEY="$(secret_value "$HUB_CONTEXT" "$HUB_NS" poddy-agent agent-key || true)"
+[ -n "$AGENT_KEY" ] || AGENT_KEY="$(openssl rand -hex 32)"
+
 if ! secret_exists "$HUB_CONTEXT" "$HUB_NS" poddy-desktop; then
   kubectl --context "$HUB_CONTEXT" -n "$HUB_NS" create secret generic poddy-desktop \
     --from-literal=desktop-secret="$(openssl rand -hex 32)" >/dev/null
@@ -503,6 +508,8 @@ regions:
     name: us
 replicaCount: 1
 ssh:
+  agent:
+    key: ${AGENT_KEY}
   enabled: true
   hostKeySecretKey: ssh_host_ed25519_key
   publicHost: ${HOST}
@@ -570,6 +577,8 @@ regionManager:
   name: ${region}
 replicaCount: 1
 ssh:
+  agent:
+    key: ${AGENT_KEY}
   ca:
     existingSecret: poddy-ssh-ca
   enabled: true

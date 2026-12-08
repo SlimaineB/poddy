@@ -370,15 +370,16 @@ func (s *Server) workspaceAuth(w http.ResponseWriter, r *http.Request) (string, 
 		http.Error(w, "missing workspace token", http.StatusUnauthorized)
 		return "", nil, false
 	}
-	if s.ExternalAuth == nil {
+	if s.AgentSigner == nil {
 		http.Error(w, "external auth is not configured", http.StatusNotImplemented)
 		return "", nil, false
 	}
-	owner, err := s.ExternalAuth.VerifyWorkspace(value, name)
-	if err != nil {
+	claims, err := s.AgentSigner.VerifyAgent(value)
+	if err != nil || claims.Workspace != name {
 		http.Error(w, "invalid workspace token", http.StatusUnauthorized)
 		return "", nil, false
 	}
+	owner := claims.Owner
 	requirements, err := s.workspaceRequirements(r, name)
 	if err != nil {
 		http.Error(w, "workspace not found", http.StatusNotFound)

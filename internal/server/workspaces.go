@@ -349,7 +349,6 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 	if id.Method != "region" {
 		req.ExternalAuthReady = false
 		req.ExternalAuthEnv = nil
-		req.WorkspaceToken = ""
 	}
 	req.Name = workspaceNameFor(id, req.Name)
 	setAuditTarget(r, req.Name)

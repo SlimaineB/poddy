@@ -11,6 +11,10 @@ import (
 	"k8s.io/client-go/util/retry"
 )
 
+// legacyWorkspaceTokenEnv is the pre-agent-token workspace credential. It is
+// stripped from older StatefulSet templates during reconcile.
+const legacyWorkspaceTokenEnv = "PODDY_WORKSPACE_TOKEN" // #nosec G101 -- Environment variable name, not a credential.
+
 // ReconcileAgents updates existing workspace StatefulSets with the current
 // agent environment and probes. The StatefulSet update strategy is OnDelete, so
 // running pods keep their old spec until they are recreated; new and restarted
@@ -31,9 +35,25 @@ func (m *Manager) ReconcileAgents(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
+			state := stateFromStatefulSet(sts)
 			pod := podFromStatefulSet(sts)
-			if err := m.applyAgentEnv(ctx, pod, name, stateFromStatefulSet(sts).Owner); err != nil {
+			// Drop the legacy static workspace token from templates created
+			// before the CLI switched to short-lived agent tokens.
+			for i := range pod.Spec.Containers {
+				removeEnv(&pod.Spec.Containers[i], legacyWorkspaceTokenEnv)
+			}
+			if err := m.applyAgentEnv(ctx, pod, name, state.Owner); err != nil {
 				return err
+			}
+			portalURL := state.PortalURL
+			if portalURL == "" {
+				portalURL = m.PortalURL
+			}
+			if portalURL != "" {
+				for _, container := range externalAuthContainers(pod) {
+					setEnv(container, envPortalURL, portalURL)
+					setEnv(container, envWorkspaceName, name)
+				}
 			}
 			if equality.Semantic.DeepEqual(sts.Spec.Template.Spec, pod.Spec) {
 				return nil

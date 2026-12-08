@@ -285,10 +285,9 @@ externalAuth:
   # Public base URL for OAuth callbacks behind a proxy. When empty, it is
   # derived from the request (honours X-Forwarded-Proto/Host).
   redirectBase: ""
-  # Encrypts stored tokens, share links, environment secrets, and signs
-  # workspace tokens. Set a stable random value, or use existingSecret. When
-  # empty, the database URL is used as the fallback key. Required for
-  # replicaCount > 1.
+  # Encrypts stored tokens, share links, and environment secrets. Set a stable
+  # random value, or use existingSecret. When empty, the database URL is used as
+  # the fallback key. Required for replicaCount > 1.
   key: ""
   # Existing Secret containing keyKey. Provider client secrets can use the same
   # Secret with key "provider-<id>-client-secret" unless overridden per provider.
@@ -358,7 +357,9 @@ ssh:
     port: 8091
     tokenTtl: 1h
     # HMAC key used for agent tokens and peer forwarding. Leave empty to let the
-    # chart generate and preserve a random Secret.
+    # chart generate and preserve a random Secret. All clusters that share
+    # workspaces (for example hub and regions) must use the same key so a
+    # workspace credential is accepted everywhere.
     key: ""
     existingSecret: ""
   # Use an existing Secret instead of creating a ConfigMap. The Secret must be

@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -248,7 +247,6 @@ func Run(ctx context.Context, args []string) error {
 			}
 			return env, nil
 		}
-		manager.ExternalAuthToken = externalAuth.SignWorkspace
 	}
 	if dotfilesStore != nil {
 		manager.Dotfiles = func(ctx context.Context, owner string) (dotfiles.Config, error) {
@@ -266,7 +264,6 @@ func Run(ctx context.Context, args []string) error {
 		}
 	}
 	if hubClient != nil {
-		var tokens sync.Map
 		manager.Environment = func(ctx context.Context, owner, template, workspace string) (map[string]string, map[string]bool, error) {
 			response, err := hubClient.FetchEnvironment(ctx, region.EnvironmentRequest{
 				Owner:     owner,
@@ -292,16 +289,7 @@ func Run(ctx context.Context, args []string) error {
 			if err != nil {
 				return nil, err
 			}
-			if response.Token != "" {
-				tokens.Store(workspace, response.Token)
-			}
 			return response.Env, nil
-		}
-		manager.ExternalAuthToken = func(workspace, _ string) (string, error) {
-			if token, ok := tokens.LoadAndDelete(workspace); ok {
-				return token.(string), nil
-			}
-			return "", nil
 		}
 		manager.Dotfiles = func(ctx context.Context, owner string) (dotfiles.Config, error) {
 			return hubClient.FetchDotfiles(ctx, region.DotfilesRequest{Owner: owner}, regionIdentity)
@@ -633,6 +621,7 @@ func Run(ctx context.Context, args []string) error {
 		RegionMode:        cfg.RegionMode,
 		RegionKey:         cfg.RegionKey,
 		RegionName:        cfg.RegionName,
+		AgentSigner:       agentSigner,
 		HubURL:            cfg.RegionHubURL,
 		SSHHost:           cfg.SSHPublicHost,
 		SSHPort:           cfg.SSHPublicPort,

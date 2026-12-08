@@ -106,7 +106,7 @@ For each required provider, the portal sets:
 | `PODDY_EXTERNAL_AUTH_<ID>_TOKEN` | Access token. |
 | `PODDY_PORTAL_URL` | Portal base URL reachable from the workspace. |
 | `PODDY_WORKSPACE_NAME` | Workspace name. |
-| `PODDY_WORKSPACE_TOKEN` | Signed bearer token for the workspace. |
+| `PODDY_AGENT_TOKEN` | Short-lived workspace credential used by the CLI. |
 | `PODDY_EXTERNAL_AUTH_IDS` | Comma-separated required provider IDs. |
 | `GIT_ASKPASS` | `/usr/local/bin/poddy-git-askpass`. |
 | `GIT_TERMINAL_PROMPT` | `0`. |
@@ -234,7 +234,7 @@ env:
 | Provider shows **Not connected** | Use **Connections** or `poddy external-auth login <id>`; open a new shell or run `poddy external-auth env --shell` to refresh static token variables. |
 | Callback fails with `redirect_uri` mismatch | Register `<portal>/external-auth/<id>/callback` exactly; set `redirectBase`. |
 | Workspace has no token | Provider is optional, or workspace was created before the connection. Restart it after connecting. |
-| Git still prompts for a password | Check `GIT_ASKPASS` and `PODDY_WORKSPACE_TOKEN` in the pod and in VS Code Web; run `poddy git-askpass "Password for '<url>':"` to test, then check the portal logs. |
+| Git still prompts for a password | Check `GIT_ASKPASS` and `PODDY_AGENT_TOKEN` in the pod and in VS Code Web; run `poddy git-askpass "Password for '<url>':"` to test, then check the portal logs. |
 | Tokens stop working after a portal restart | Set a stable `PODDY_EXTERNAL_AUTH_KEY` (or Helm `externalAuth.key`/`existingSecret`). |
 | `decrypt token store` | The encryption key changed. Disconnect/reconnect providers or restore the previous key. |
 | Git host matches multiple providers | Make `_REGEX` values disjoint. |

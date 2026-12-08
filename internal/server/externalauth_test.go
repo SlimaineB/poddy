@@ -9,12 +9,14 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 
 	"poddy/internal/auth"
 	"poddy/internal/externalauth"
 	"poddy/internal/templates"
+	regiontunnel "poddy/internal/tunnel"
 )
 
 func TestExternalAuthEndToEnd(t *testing.T) {
@@ -33,7 +35,7 @@ func TestExternalAuthEndToEnd(t *testing.T) {
 	if _, ok := unconnectedEnv["MOCK_TOKEN"]; ok {
 		t.Fatalf("unconnected workspace received external auth env: %+v", unconnectedEnv)
 	}
-	if unconnectedEnv["PODDY_EXTERNAL_AUTH_IDS"] != "mock" || unconnectedEnv["PODDY_WORKSPACE_TOKEN"] == "" {
+	if unconnectedEnv["PODDY_EXTERNAL_AUTH_IDS"] != "mock" || unconnectedEnv["PODDY_PORTAL_URL"] != "http://portal.example" || unconnectedEnv["PODDY_WORKSPACE_NAME"] != "alice-extws-unconnected" {
 		t.Fatalf("unconnected workspace missing dynamic auth env: %+v", unconnectedEnv)
 	}
 
@@ -99,9 +101,10 @@ func TestExternalAuthEndToEnd(t *testing.T) {
 	if env["GIT_ASKPASS"] != "/usr/local/bin/poddy-git-askpass" || env["GIT_TERMINAL_PROMPT"] != "0" {
 		t.Fatalf("git env = %+v", env)
 	}
-	workspaceToken := env["PODDY_WORKSPACE_TOKEN"]
-	if workspaceToken == "" {
-		t.Fatalf("workspace token is empty: %+v", env)
+	owner := pod.Annotations["poddy.io/owner"]
+	workspaceToken, _, err := s.AgentSigner.SignAgent("alice-extws", owner, time.Hour)
+	if err != nil || workspaceToken == "" {
+		t.Fatalf("agent token: %v", err)
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/api/workspaces/alice-extws/external-auth/mock/token", nil)
@@ -319,7 +322,7 @@ spec:
 		}
 		return env, nil
 	}
-	s.Workspaces.ExternalAuthToken = manager.SignWorkspace
+	s.AgentSigner = regiontunnel.NewTokenSigner("agent-key")
 	return s, provider
 }
 

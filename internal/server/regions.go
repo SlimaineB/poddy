@@ -240,12 +240,7 @@ func (s *Server) prepareRemoteCreate(r *http.Request, req *k8s.CreateRequest, te
 			return err
 		}
 	}
-	token, err := s.ExternalAuth.SignWorkspace(req.Name, req.Owner)
-	if err != nil {
-		return err
-	}
 	req.ExternalAuthEnv = env
-	req.WorkspaceToken = token
 	return nil
 }
 
@@ -327,10 +322,5 @@ func (s *Server) regionExternalAuth(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	token, err := s.ExternalAuth.SignWorkspace(req.Workspace, req.Owner)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"env": env, "token": token})
+	writeJSON(w, http.StatusOK, map[string]any{"env": env})
 }

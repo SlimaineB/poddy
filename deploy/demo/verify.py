@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import base64
 import os
 import re
 import subprocess
@@ -262,22 +263,24 @@ def main() -> int:
         "-o",
         'jsonpath={.spec.template.spec.containers[?(@.name=="workspace")].env[*].name}',
     ).stdout
-    for required in ("GITEA_TOKEN", "PODDY_EXTERNAL_AUTH_GITEA_TOKEN", "PODDY_PORTAL_URL"):
+    for required in ("GITEA_TOKEN", "PODDY_EXTERNAL_AUTH_GITEA_TOKEN", "PODDY_PORTAL_URL", "PODDY_AGENT_TOKEN"):
         if required not in env_names.split():
             raise RuntimeError(f"{required} missing from workspace environment: {env_names}")
-    print("[ok] workspace env contains GITEA_TOKEN and PODDY_EXTERNAL_AUTH_GITEA_TOKEN")
+    print("[ok] workspace env contains GITEA_TOKEN, PODDY_EXTERNAL_AUTH_GITEA_TOKEN and PODDY_AGENT_TOKEN")
 
-    workspace_token = kubectl(
-        "-n",
-        WORKSPACE_NAMESPACE,
-        "get",
-        "statefulset",
-        f"poddy-{workspace}",
-        "-o",
-        'jsonpath={.spec.template.spec.containers[?(@.name=="workspace")].env[?(@.name=="PODDY_WORKSPACE_TOKEN")].value}',
-    ).stdout
+    workspace_token = base64.b64decode(
+        kubectl(
+            "-n",
+            WORKSPACE_NAMESPACE,
+            "get",
+            "secret",
+            f"pd-agent-{workspace}",
+            "-o",
+            "jsonpath={.data.token}",
+        ).stdout
+    ).decode()
     if not workspace_token:
-        raise RuntimeError("PODDY_WORKSPACE_TOKEN is empty")
+        raise RuntimeError("workspace agent token is empty")
     refreshed = requests.get(
         f"{portal_url}/api/workspaces/{workspace}/external-auth/gitea/token",
         headers={"X-Poddy-Workspace-Token": workspace_token},
@@ -311,7 +314,7 @@ def main() -> int:
         "-o",
         'jsonpath={.spec.template.spec.containers[?(@.name=="code-server")].env[*].name}',
     ).stdout
-    for required in ("GITEA_TOKEN", "PODDY_EXTERNAL_AUTH_GITEA_TOKEN", "PODDY_PORTAL_URL"):
+    for required in ("GITEA_TOKEN", "PODDY_EXTERNAL_AUTH_GITEA_TOKEN", "PODDY_PORTAL_URL", "PODDY_AGENT_REFRESH_FILE"):
         if required not in ide_env_names.split():
             raise RuntimeError(f"{required} missing from code-server environment: {ide_env_names}")
     wait_container_path(workspace, "code-server", "/home/dev/.local/bin/poddy")

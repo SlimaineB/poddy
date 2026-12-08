@@ -59,7 +59,6 @@ const (
 
 	envPortalURL        = "PODDY_PORTAL_URL"
 	envWorkspaceName    = "PODDY_WORKSPACE_NAME"
-	envWorkspaceToken   = "PODDY_WORKSPACE_TOKEN" // #nosec G101 -- Environment variable name, not a credential.
 	envExternalAuthIDs  = "PODDY_EXTERNAL_AUTH_IDS"
 	envGitAskpass       = "GIT_ASKPASS"
 	envGitPrompt        = "GIT_TERMINAL_PROMPT"
@@ -132,7 +131,6 @@ type CreateRequest struct {
 
 	ExternalAuthReady bool              `json:"externalAuthReady,omitempty"`
 	ExternalAuthEnv   map[string]string `json:"externalAuthEnv,omitempty"`
-	WorkspaceToken    string            `json:"workspaceToken,omitempty"`
 	Schedule          *Schedule         `json:"schedule,omitempty"`
 
 	// QuotaCheck is called with the rendered resource requests before any
@@ -168,7 +166,6 @@ type Manager struct {
 	Region              string
 	HelperImage         string
 	ExternalAuth        ExternalAuthFunc
-	ExternalAuthToken   WorkspaceTokenFunc
 	Environment         EnvironmentFunc
 	Dotfiles            DotfilesFunc
 	AgentURL            string
@@ -799,12 +796,18 @@ func (m *Manager) create(ctx context.Context, req CreateRequest) (Workspace, err
 	if pod.Annotations == nil {
 		pod.Annotations = map[string]string{}
 	}
-	if req.ExternalAuthReady {
-		applyExternalAuthEnv(pod, req.Owner, req.Name, req.PortalURL, tmpl.ExternalAuth, req.ExternalAuthEnv, req.WorkspaceToken)
-	} else if err := m.applyExternalAuth(ctx, pod, req.Owner, req.Name, req.PortalURL, tmpl.ExternalAuth); err != nil {
-		cleanup()
-		return Workspace{}, err
+	portalURL := req.PortalURL
+	if portalURL == "" {
+		portalURL = m.PortalURL
 	}
+	if !req.ExternalAuthReady {
+		req.ExternalAuthEnv, err = m.prepareExternalAuth(ctx, req.Owner, req.Name, portalURL, tmpl.ExternalAuth)
+		if err != nil {
+			cleanup()
+			return Workspace{}, err
+		}
+	}
+	applyExternalAuthEnv(pod, req.Name, portalURL, tmpl.ExternalAuth, req.ExternalAuthEnv)
 	if err := m.applyAgentEnv(ctx, pod, req.Name, req.Owner); err != nil {
 		cleanup()
 		return Workspace{}, fmt.Errorf("workspace agent: %w", err)

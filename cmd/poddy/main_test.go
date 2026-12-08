@@ -147,7 +147,9 @@ func TestGitAskpass(t *testing.T) {
 func TestMissingWorkspaceEnv(t *testing.T) {
 	t.Setenv("PODDY_PORTAL_URL", "")
 	t.Setenv("PODDY_WORKSPACE_NAME", "")
-	t.Setenv("PODDY_WORKSPACE_TOKEN", "")
+	t.Setenv("PODDY_AGENT_REFRESH_FILE", "")
+	t.Setenv("PODDY_AGENT_TOKEN_FILE", "")
+	t.Setenv("PODDY_AGENT_TOKEN", "")
 
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"external-auth", "token", "gitea"}, &stdout, &stderr); code != 1 {
@@ -162,5 +164,7 @@ func setWorkspaceEnv(t *testing.T, portalURL string) {
 	t.Helper()
 	t.Setenv("PODDY_PORTAL_URL", portalURL)
 	t.Setenv("PODDY_WORKSPACE_NAME", "ws")
-	t.Setenv("PODDY_WORKSPACE_TOKEN", "ws-token")
+	t.Setenv("PODDY_AGENT_REFRESH_FILE", "")
+	t.Setenv("PODDY_AGENT_TOKEN_FILE", "")
+	t.Setenv("PODDY_AGENT_TOKEN", "ws-token")
 }

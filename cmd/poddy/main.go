@@ -42,8 +42,8 @@ Workspace helpers:
   help                              Show this help
 
 Workspace helpers require PODDY_PORTAL_URL, PODDY_WORKSPACE_NAME and
-PODDY_WORKSPACE_TOKEN. The CLI uses PODDY_PORTAL_URL, PODDY_TOKEN and
-~/.config/poddy/config.json.`
+PODDY_AGENT_TOKEN (or PODDY_AGENT_REFRESH_FILE). The CLI uses PODDY_PORTAL_URL,
+PODDY_TOKEN and ~/.config/poddy/config.json.`
 
 var version = "dev"
 
@@ -160,8 +160,8 @@ func runExternalAuthStatus(args []string, stdout, stderr io.Writer) int {
 		providers = splitList(os.Getenv("PODDY_EXTERNAL_AUTH_IDS"))
 	}
 	if len(providers) == 0 {
-		fmt.Fprintln(stderr, "poddy: provider is required (or set PODDY_EXTERNAL_AUTH_IDS)")
-		return 2
+		fmt.Fprintln(stdout, "no external auth providers configured")
+		return 0
 	}
 	for _, provider := range providers {
 		if !validProvider(provider) {
@@ -439,7 +439,7 @@ func loadConfig() (config, error) {
 	cfg := config{
 		PortalURL: strings.TrimRight(strings.TrimSpace(os.Getenv("PODDY_PORTAL_URL")), "/"),
 		Workspace: strings.TrimSpace(os.Getenv("PODDY_WORKSPACE_NAME")),
-		Token:     strings.TrimSpace(os.Getenv("PODDY_WORKSPACE_TOKEN")),
+		Token:     workspaceCredential(),
 	}
 	missing := []string{}
 	if cfg.PortalURL == "" {
@@ -449,7 +449,7 @@ func loadConfig() (config, error) {
 		missing = append(missing, "PODDY_WORKSPACE_NAME")
 	}
 	if cfg.Token == "" {
-		missing = append(missing, "PODDY_WORKSPACE_TOKEN")
+		missing = append(missing, "PODDY_AGENT_TOKEN")
 	}
 	if len(missing) > 0 {
 		return cfg, fmt.Errorf("missing %s", strings.Join(missing, ", "))
@@ -459,6 +459,24 @@ func loadConfig() (config, error) {
 		return cfg, fmt.Errorf("invalid PODDY_PORTAL_URL: %q", cfg.PortalURL)
 	}
 	return cfg, nil
+}
+
+// workspaceCredential returns the short-lived workspace agent token. The
+// refreshed file is preferred because kubelet rewrites it when the control
+// plane rotates the token; the writable copy and the env var are fallbacks.
+func workspaceCredential() string {
+	for _, name := range []string{"PODDY_AGENT_REFRESH_FILE", "PODDY_AGENT_TOKEN_FILE"} {
+		path := strings.TrimSpace(os.Getenv(name))
+		if path == "" {
+			continue
+		}
+		if data, err := os.ReadFile(path); err == nil {
+			if value := strings.TrimSpace(string(data)); value != "" {
+				return value
+			}
+		}
+	}
+	return strings.TrimSpace(os.Getenv("PODDY_AGENT_TOKEN"))
 }
 
 func newAPIClient(cfg config) *apiClient {

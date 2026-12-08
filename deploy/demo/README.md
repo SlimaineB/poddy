@@ -142,7 +142,7 @@ The verification script:
 3. Checks that the portal reports `gitea` as authenticated.
 4. Creates a workspace from the `gitea` template and checks that
    `GITEA_TOKEN` and `PODDY_EXTERNAL_AUTH_GITEA_TOKEN` are injected.
-5. Uses the workspace token to fetch a refreshed Gitea token from the portal.
+5. Uses the workspace agent token to fetch a refreshed Gitea token from the portal.
 6. Writes a proof file, stops the workspace, backs it up to MinIO, deletes the
    file, restores the backup, and checks the file content.
 7. Deletes the verification workspace unless `KEEP_DEMO_WORKSPACE=1` is set.

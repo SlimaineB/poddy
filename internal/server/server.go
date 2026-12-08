@@ -99,6 +99,7 @@ type Server struct {
 	ExternalAuth             *externalauth.Manager
 	ExternalAuthURL          string
 	ExternalAuthRedirectBase string
+	AgentSigner              *regiontunnel.TokenSigner
 
 	presenceMu          sync.Mutex
 	presenceLast        map[string]time.Time
