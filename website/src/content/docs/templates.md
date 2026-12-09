@@ -24,6 +24,72 @@ For ConfigMaps, the template name comes from the `poddy.io/template-name` label,
 
 ConfigMaps can also carry `poddy.io/template-version` and `poddy.io/template-active=true`. This lets several versions of the same template coexist; the portal serves the active one. See [Versioning and rollback](#versioning-and-rollback).
 
+## Quick start: your first template
+
+Templates are cluster objects, not forms in the portal, so there is no **New
+template** button. The fastest path is a labeled ConfigMap in the workspace
+namespace; the portal watches it and reloads the catalog within seconds.
+
+1. **Pick an image.** Start with a published one, for example
+   `ghcr.io/slimaineb/poddy-workspace-base:latest`.
+
+2. **Write `hello-template.yaml`:**
+
+   ```yaml
+   apiVersion: v1
+   kind: ConfigMap
+   metadata:
+     name: hello-template
+     namespace: poddy-workspaces        # your workspaceNamespace
+     labels:
+       poddy.io/template: "true"
+       poddy.io/template-name: hello
+   data:
+     template.yaml: |
+       name: hello
+       displayName: Hello
+       description: My first Poddy template
+       image: ghcr.io/slimaineb/poddy-workspace-base:latest
+       parameters:
+         - name: cpu
+           default: "500m"
+         - name: memory
+           default: 1Gi
+         - name: storage
+           default: 500Mi
+     pod.yaml: |
+       apiVersion: v1
+       kind: Pod
+       spec: {}
+   ```
+
+3. **Apply it:**
+
+   ```bash
+   kubectl -n poddy-workspaces apply -f hello-template.yaml
+   ```
+
+4. **Check the portal.** Open **Templates**. `Hello` appears within a few
+   seconds. If it does not, check the portal logs:
+
+   ```bash
+   kubectl -n poddy-system logs deploy/poddy --tail=100
+   ```
+
+5. **Create a workspace** from the **Workspaces** page and choose `Hello`. Open
+   it in VS Code or the browser.
+
+6. **Iterate.** Edit the ConfigMap and `kubectl apply` again; the catalog
+   hot-reloads. Existing workspaces keep their spec until you apply a new
+   version; use [versioning](#versioning-and-rollback) to ship changes to them.
+
+To customize a template, change `image`, declare parameters, and extend
+`pod.yaml`. The [template.yaml schema](#templateyaml-schema) and
+[pod.yaml contract](#podyaml-contract) below describe every field.
+
+> **Tip:** when templates live in Git, let Argo CD or Flux apply the same
+> ConfigMap. Poddy needs no restart and no API call.
+
 ## Security and trust
 
 A template's `pod.yaml` is merged into the final Pod. Poddy rejects unsafe
