@@ -1021,6 +1021,11 @@
           <select id="template-select" name="template"></select>
           <p id="template-description" class="hint"></p>
         </div>
+        <div class="field">
+          <label for="template-version-select">Version</label>
+          <select id="template-version-select" name="templateVersion"></select>
+          <p class="hint">New workspaces use the active version by default. Pick an older version to reproduce an existing environment.</p>
+        </div>
         <fieldset class="app-fieldset">
           <legend>Applications</legend>
           <div id="workspace-apps" class="app-selection"></div>
@@ -1589,10 +1594,10 @@
 
   <div id="toasts" class="toasts" aria-live="polite"></div>
 
-  <script src="/static/core.js?v=20261205a"></script>
+  <script src="/static/core.js?v=20261209a"></script>
   <script src="/static/ides.js"></script>
   <script src="/static/quotas.js?v=20261205a"></script>
-  <script src="/static/workspaces.js?v=20261204d"></script>
+  <script src="/static/workspaces.js?v=20261209a"></script>
   <script src="/static/monitoring.js"></script>
   <script src="/static/finops.js?v=20261204e"></script>
   <script src="/static/templates.js"></script>
@@ -1611,6 +1616,6 @@
   <script src="/static/topology.js"></script>
   <script src="/static/world-map.js"></script>
   <script src="/static/map.js"></script>
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=20261209a"></script>
 </body>
 </html>

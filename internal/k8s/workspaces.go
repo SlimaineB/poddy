@@ -110,10 +110,11 @@ type Workspace struct {
 }
 
 type CreateRequest struct {
-	Name       string            `json:"name"`
-	Template   string            `json:"template"`
-	Parameters map[string]string `json:"parameters"`
-	Apps       []string          `json:"apps"`
+	Name            string            `json:"name"`
+	Template        string            `json:"template"`
+	TemplateVersion string            `json:"templateVersion,omitempty"`
+	Parameters      map[string]string `json:"parameters"`
+	Apps            []string          `json:"apps"`
 
 	Image   string            `json:"image,omitempty"`
 	CPU     string            `json:"cpu,omitempty"`
@@ -573,7 +574,13 @@ func (m *Manager) resolveCreate(req CreateRequest) (resolvedCreate, error) {
 	if templateName == "" {
 		templateName = "base"
 	}
-	tmpl, err := m.Templates.Get(templateName)
+	var tmpl *templates.Template
+	var err error
+	if version := strings.TrimSpace(req.TemplateVersion); version != "" {
+		tmpl, err = m.Templates.GetVersion(templateName, version)
+	} else {
+		tmpl, err = m.Templates.Get(templateName)
+	}
 	if err != nil {
 		return resolvedCreate{}, err
 	}

@@ -1180,6 +1180,7 @@ async function openCreate() {
   syncScheduleFields(els.createForm, false);
   await loadExternalAuth();
   renderParams();
+  loadTemplateVersions();
   els.createDialog.showModal();
   requestAnimationFrame(() => els.nameInput.focus());
   loadCreateQuota();

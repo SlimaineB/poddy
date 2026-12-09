@@ -88,7 +88,10 @@ els.regionsShowAll.addEventListener("click", () => {
   if (typeof syncWorkspaceViewButtons === "function") syncWorkspaceViewButtons();
 });
 
-els.templateSelect.addEventListener("change", renderParams);
+els.templateSelect.addEventListener("change", () => {
+  renderParams();
+  loadTemplateVersions();
+});
 els.createForm.addEventListener("input", () => setFormError(els.createError, ""));
 els.scheduleEnabled.addEventListener("change", () => syncScheduleFields(els.createForm, els.scheduleEnabled.checked));
 els.detailScheduleEnabled.addEventListener("change", () => syncScheduleFields(els.detailScheduleForm, els.detailScheduleEnabled.checked));
@@ -118,6 +121,8 @@ els.createForm.addEventListener("submit", async (event) => {
     parameters,
     apps,
   };
+  const templateVersion = String(data.get("templateVersion") || "").trim();
+  if (templateVersion) body.templateVersion = templateVersion;
   const region = String(data.get("region") || "").trim();
   if (region) body.region = region;
   if (data.get("scheduleEnabled") === "on") {

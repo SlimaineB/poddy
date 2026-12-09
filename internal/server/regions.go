@@ -229,7 +229,13 @@ func (s *Server) prepareRemoteCreate(r *http.Request, req *k8s.CreateRequest, te
 	if s.Workspaces == nil || s.Workspaces.Templates == nil || s.ExternalAuth == nil {
 		return nil
 	}
-	tmpl, err := s.Workspaces.Templates.Get(templateName)
+	var tmpl *templates.Template
+	var err error
+	if version := strings.TrimSpace(req.TemplateVersion); version != "" {
+		tmpl, err = s.Workspaces.Templates.GetVersion(templateName, version)
+	} else {
+		tmpl, err = s.Workspaces.Templates.Get(templateName)
+	}
 	if err != nil || len(tmpl.ExternalAuth) == 0 {
 		return err
 	}

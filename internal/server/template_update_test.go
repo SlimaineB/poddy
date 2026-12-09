@@ -43,10 +43,24 @@ func TestWorkspaceTemplateUpdateAPI(t *testing.T) {
 	if rec := requestAs(t, s, alice, http.MethodPost, "/api/workspaces", map[string]any{"name": "alice-ws", "template": "base"}); rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d, body = %s", rec.Code, rec.Body.String())
 	}
+	rec := requestAs(t, s, alice, http.MethodPost, "/api/workspaces", map[string]any{"name": "alice-old", "template": "base", "templateVersion": "1.0.0"})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create old version = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var created map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created["templateVersion"] != "1.0.0" {
+		t.Fatalf("created workspace = %+v", created)
+	}
+	if rec := requestAs(t, s, alice, http.MethodPost, "/api/workspaces", map[string]any{"name": "alice-bad", "template": "base", "templateVersion": "9.9.9"}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("create unknown version = %d, body = %s", rec.Code, rec.Body.String())
+	}
 	if rec := requestAs(t, s, bob, http.MethodPut, "/api/workspaces/alice-ws/template", map[string]any{"version": "1.0.0"}); rec.Code != http.StatusNotFound {
 		t.Fatalf("bob update = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	rec := requestAs(t, s, alice, http.MethodPut, "/api/workspaces/alice-ws/template", map[string]any{"version": "1.0.0"})
+	rec = requestAs(t, s, alice, http.MethodPut, "/api/workspaces/alice-ws/template", map[string]any{"version": "1.0.0"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update = %d, body = %s", rec.Code, rec.Body.String())
 	}

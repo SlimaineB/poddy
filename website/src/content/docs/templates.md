@@ -563,6 +563,7 @@ Rules:
 - One active version per template. The portal rejects multiple active versions or multiple versions with none active, keeping the previous catalog.
 - A single unversioned ConfigMap per template still works, so existing deployments keep working.
 - The Templates page shows the version history and marks the active version; search also matches the version.
+- The create dialog defaults to the active version but lets you start a workspace on any version still in the catalog. The API accepts `templateVersion` in `POST /api/workspaces`; omitting it uses the active version.
 - Rollback does not need a portal restart.
 
 Rollback with the Helm chart: keep both versions under `templates.<name>.versions`, then change `active`:

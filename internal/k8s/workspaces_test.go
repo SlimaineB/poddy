@@ -74,6 +74,31 @@ func versionedBaseCatalog(t *testing.T) *templates.Catalog {
 	return catalog
 }
 
+func TestCreateTemplateVersion(t *testing.T) {
+	m := newTestManager()
+	m.Templates = versionedBaseCatalog(t)
+	ctx := context.Background()
+
+	ws, err := m.Create(ctx, CreateRequest{Name: "app", TemplateVersion: "1.0.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws.TemplateVersion != "1.0.0" {
+		t.Fatalf("created version = %q", ws.TemplateVersion)
+	}
+	sts, err := m.GetStatefulSet(ctx, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if image := containerImage(podFromStatefulSet(sts), ContainerName); image != "example/base:1" {
+		t.Fatalf("created image = %q", image)
+	}
+
+	if _, err := m.Create(ctx, CreateRequest{Name: "other", TemplateVersion: "9.9.9"}); err == nil {
+		t.Fatal("expected unknown template version to fail")
+	}
+}
+
 func TestUpdateTemplateVersion(t *testing.T) {
 	m := newTestManager()
 	m.Templates = versionedBaseCatalog(t)

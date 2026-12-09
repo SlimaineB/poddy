@@ -162,6 +162,7 @@ const els = {
   regionsList: document.getElementById("regions-list"),
   regionsShowAll: document.getElementById("regions-show-all"),
   templateSelect: document.getElementById("template-select"),
+  templateVersionSelect: document.getElementById("template-version-select"),
   templateDescription: document.getElementById("template-description"),
   createError: document.getElementById("create-error"),
   params: document.getElementById("params"),
@@ -1105,6 +1106,54 @@ function renderTemplateOptions() {
     els.templateSelect.value = state.templates[0].name;
   }
   renderParams();
+  loadTemplateVersions();
+}
+let templateVersionsRequest = 0;
+function renderTemplateVersionOptions(activeVersion, versions) {
+  if (!els.templateVersionSelect) return;
+  const selected = els.templateVersionSelect.value;
+  els.templateVersionSelect.replaceChildren();
+  const items = (Array.isArray(versions) ? versions : []).filter((item) => item && item.version);
+  if (!items.length && activeVersion) {
+    items.push({ version: activeVersion, active: true });
+  }
+  for (const item of items) {
+    const option = document.createElement("option");
+    option.value = item.version;
+    option.textContent = item.version + (item.active ? " (active)" : "");
+    els.templateVersionSelect.append(option);
+  }
+  if (!items.length) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = "Active";
+    els.templateVersionSelect.append(option);
+    return;
+  }
+  if (items.some((item) => item.version === selected)) {
+    els.templateVersionSelect.value = selected;
+  } else if (items.some((item) => item.version === activeVersion)) {
+    els.templateVersionSelect.value = activeVersion;
+  } else {
+    els.templateVersionSelect.selectedIndex = 0;
+  }
+}
+async function loadTemplateVersions() {
+  const name = els.templateSelect.value;
+  const template = templateByName(name);
+  const activeVersion = template && template.version ? String(template.version) : "";
+  const request = ++templateVersionsRequest;
+  renderTemplateVersionOptions(activeVersion, []);
+  if (!name) return;
+  try {
+    const versions = await api(`/api/templates/${encodeURIComponent(name)}/versions`);
+    if (request !== templateVersionsRequest || els.templateSelect.value !== name) return;
+    renderTemplateVersionOptions(activeVersion, versions);
+  } catch {
+    if (request === templateVersionsRequest) {
+      renderTemplateVersionOptions(activeVersion, []);
+    }
+  }
 }
 function renderParams() {
   const template = templateByName(els.templateSelect.value);
