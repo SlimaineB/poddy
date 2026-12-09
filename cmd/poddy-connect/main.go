@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"os"
@@ -21,6 +22,14 @@ import (
 
 	"github.com/gorilla/websocket"
 )
+
+const (
+	connectInitialBackoff    = 100 * time.Millisecond
+	connectMaxBackoff        = 3 * time.Second
+	connectBackoffResetAfter = 3 * time.Second
+)
+
+var errStopped = errors.New("stopped")
 
 func main() {
 	// Some antivirus web shields set SSLKEYLOGFILE to a named pipe to MITM TLS.
@@ -42,7 +51,8 @@ func run() error {
 	ticketDir := flag.String("ticket-dir", "", "directory containing per-workspace desktop connection tickets")
 	caFile := flag.String("ca-file", "", "additional CA bundle for a private portal certificate")
 	insecure := flag.Bool("insecure", false, "disable portal TLS certificate verification")
-	timeout := flag.Duration("timeout", 20*time.Second, "WebSocket handshake timeout")
+	timeout := flag.Duration("timeout", 5*time.Second, "WebSocket handshake timeout")
+	noReconnect := flag.Bool("no-reconnect", false, "exit on the first disconnection instead of retrying")
 	flag.Parse()
 
 	*workspace = strings.TrimPrefix(strings.TrimSpace(*workspace), "poddy-desktop-")
@@ -75,31 +85,65 @@ func run() error {
 		return err
 	}
 
+	tlsConfig, err := portalTLSConfig(*caFile, *insecure)
+	if err != nil {
+		return err
+	}
 	dialer := websocket.Dialer{
 		HandshakeTimeout: *timeout,
 		Proxy:            http.ProxyFromEnvironment,
+		TLSClientConfig:  tlsConfig,
 	}
-	if target.Scheme == "wss" {
-		tlsConfig, err := portalTLSConfig(*caFile, *insecure)
-		if err != nil {
-			return err
-		}
-		dialer.TLSClientConfig = tlsConfig
-	}
-
-	ws, resp, err := dialer.Dial(target.String(), nil)
-	if err != nil {
-		if resp != nil {
-			return fmt.Errorf("portal returned %s: %w", resp.Status, err)
-		}
-		return err
-	}
-	defer ws.Close()
-	ws.SetReadLimit(1 << 20)
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(stop)
+
+	backoff := connectInitialBackoff
+	lastSuccess := time.Time{}
+	for {
+		ws, resp, err := dialer.Dial(target.String(), nil)
+		if err != nil {
+			if resp != nil {
+				log.Printf("portal returned %s: %v", resp.Status, err)
+			} else {
+				log.Printf("connect %s: %v", target, err)
+			}
+			if *noReconnect {
+				return fmt.Errorf("connect %s: %w", target, err)
+			}
+			var stopped bool
+			backoff, stopped = waitRetry(stop, backoff, &lastSuccess)
+			if stopped {
+				return nil
+			}
+			continue
+		}
+
+		err = serveWebSocket(ws, stop)
+		_ = ws.Close()
+		if err != nil && !errors.Is(err, errStopped) {
+			log.Printf("tunnel closed: %v", err)
+		}
+		if err == nil {
+			lastSuccess = time.Now()
+		}
+		if *noReconnect || errors.Is(err, errStopped) {
+			if err == nil {
+				return nil
+			}
+			return err
+		}
+		var stopped bool
+		backoff, stopped = waitRetry(stop, backoff, &lastSuccess)
+		if stopped {
+			return nil
+		}
+	}
+}
+
+func serveWebSocket(ws *websocket.Conn, stop <-chan os.Signal) error {
+	ws.SetReadLimit(1 << 20)
 
 	done := make(chan error, 2)
 	go func() {
@@ -117,8 +161,54 @@ func run() error {
 		return err
 	case <-stop:
 		_ = ws.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
-		return nil
+		return errStopped
 	}
+}
+
+func waitBackoff(stop <-chan os.Signal, backoff time.Duration) error {
+	delay := backoff + connectJitter(backoff)
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-stop:
+		return errStopped
+	}
+}
+
+// waitRetry pauses once for the current backoff (plus jitter) and returns the
+// next backoff. It resets the backoff to its initial value when the last
+// successful connection is older than connectBackoffResetAfter. The boolean is
+// true when the caller should stop because a signal was received.
+func waitRetry(stop <-chan os.Signal, backoff time.Duration, lastSuccess *time.Time) (time.Duration, bool) {
+	if !lastSuccess.IsZero() && time.Since(*lastSuccess) > connectBackoffResetAfter {
+		backoff = connectInitialBackoff
+		*lastSuccess = time.Time{}
+	}
+	next := nextConnectBackoff(backoff)
+	if err := waitBackoff(stop, backoff); err != nil {
+		return next, true
+	}
+	return next, false
+}
+
+func nextConnectBackoff(current time.Duration) time.Duration {
+	if current <= 0 {
+		return connectInitialBackoff
+	}
+	next := current * 2
+	if next > connectMaxBackoff {
+		return connectMaxBackoff
+	}
+	return next
+}
+
+func connectJitter(d time.Duration) time.Duration {
+	if d <= 0 {
+		return 0
+	}
+	return time.Duration(rand.Int64N(int64(d/2) + 1))
 }
 
 func sshURL(portal, workspace, ticket string) (*url.URL, error) {

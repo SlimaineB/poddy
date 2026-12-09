@@ -17,6 +17,18 @@ const SSH_CONNECT_TIMEOUT = 90;
 // notification spinning forever.
 const SSH_PROBE_TIMEOUT_MS = 60 * 1000;
 const SSH_WAIT_TIMEOUT_MS = 240000;
+const CONNECTIONS_KEY = "poddy.desktopConnections";
+const NOTIFIED_KEY = "poddy.templateNotified";
+// While the workspace is healthy the watchdog probes sparingly; once it stops
+// answering it probes quickly so the window reloads as soon as the pod is back.
+const WATCHDOG_HEALTHY_INTERVAL_MS = 15000;
+const WATCHDOG_DOWN_INTERVAL_MS = 5000;
+const WATCHDOG_PROBE_TIMEOUT_MS = 8000;
+const WATCHDOG_ARM_FAILURES = 2;
+const TEMPLATE_CHECK_DELAY_MS = 20000;
+const TEMPLATE_CHECK_INTERVAL_MS = 60 * 60 * 1000;
+
+const watchdogStates = new Map();
 
 function activate(context) {
   context.subscriptions.push(
@@ -26,6 +38,8 @@ function activate(context) {
       }),
     })
   );
+  startReconnectWatchdog(context);
+  startTemplateMonitor(context);
 }
 
 async function handleUri(context, uri) {
@@ -45,6 +59,7 @@ async function handleUri(context, uri) {
   if (payload.workspace.includes("/") || payload.workspace.includes("\\")) {
     throw new Error("invalid workspace name");
   }
+  await rememberConnection(context, payload);
 
   const keyPath = await ensureKey();
   const publicKey = await readPublicKey(keyPath);
@@ -81,13 +96,14 @@ async function handleUri(context, uri) {
     if (err && err.cancelled) return;
     throw err;
   }
-  if (await maybeUpdateTemplate(payload)) {
+  if (await maybeUpdateTemplate(context, payload)) {
     await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `Poddy: reconnecting to ${payload.workspace}` },
       (_progress, token) => waitForSSH(alias, token)
     );
   }
   await pinRemotePlatform(alias);
+  await applyRemoteSSHSettings();
 
   const workspacePath = typeof payload.workspacePath === "string" && payload.workspacePath.startsWith("/")
     ? payload.workspacePath
@@ -104,9 +120,10 @@ async function startWorkspace(payload) {
   });
 }
 
-async function maybeUpdateTemplate(payload) {
+async function maybeUpdateTemplate(context, payload) {
   if (!payload.templateUpdateAvailable || !payload.templateActiveVersion) return false;
   const version = payload.templateActiveVersion;
+  await markTemplateNotified(context, payload.workspace, version);
   const choice = await vscode.window.showInformationMessage(
     `Poddy: template version ${version} is available for ${payload.workspace}.`,
     "Update now",
@@ -291,6 +308,24 @@ async function pinRemotePlatform(alias) {
   } catch {}
 }
 
+// applyRemoteSSHSettings relaxes Remote-SSH so the window survives a workspace
+// restart (pod restart) instead of prompting "Cannot reconnect. Please reload
+// the window." This mirrors the settings Coder's extension writes on connect.
+async function applyRemoteSSHSettings() {
+  const config = vscode.workspace.getConfiguration("remote.SSH");
+  const desired = {
+    connectTimeout: 1800,
+    reconnectionGraceTime: 28800,
+  };
+  for (const [key, value] of Object.entries(desired)) {
+    const current = Number(config.get(key));
+    if (Number.isFinite(current) && current >= value) continue;
+    try {
+      await config.update(key, value, vscode.ConfigurationTarget.Global);
+    } catch {}
+  }
+}
+
 function retryableStatus(status) {
   return status === 429 || status === 502 || status === 503 || status === 504;
 }
@@ -352,6 +387,38 @@ function postJSONOnce(url, body) {
   });
 }
 
+function getJSON(url) {
+  return withRetry(() => getJSONOnce(url));
+}
+
+function getJSONOnce(url) {
+  return new Promise((resolve, reject) => {
+    const target = new URL(url);
+    const client = target.protocol === "https:" ? https : http;
+    const req = client.request(
+      target,
+      { method: "GET", timeout: 15000 },
+      (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8").trim();
+          if (res.statusCode >= 200 && res.statusCode < 300) {
+            resolve(text);
+            return;
+          }
+          const error = new Error(text || `HTTP ${res.statusCode}`);
+          error.statusCode = res.statusCode;
+          reject(error);
+        });
+      }
+    );
+    req.on("timeout", () => req.destroy(new Error("request timed out")));
+    req.on("error", reject);
+    req.end();
+  });
+}
+
 async function writeSSHConfig(payload, priv, context) {
   const workspace = payload.workspace;
   const alias = `poddy-desktop-${workspace}`;
@@ -368,7 +435,9 @@ async function writeSSHConfig(payload, priv, context) {
       `  User ${payload.user}`,
       `  IdentityFile "${key}"`,
       "  IdentitiesOnly yes",
-      `  ConnectTimeout ${SSH_CONNECT_TIMEOUT}`
+      `  ConnectTimeout ${SSH_CONNECT_TIMEOUT}`,
+      "  ServerAliveInterval 10",
+      "  ServerAliveCountMax 3"
     );
     const portalDir = path.join(context.globalStorageUri.fsPath, "portal");
     fs.mkdirSync(portalDir, { recursive: true, mode: 0o700 });
@@ -394,6 +463,8 @@ async function writeSSHConfig(payload, priv, context) {
       `  IdentityFile "${key}"`,
       "  IdentitiesOnly yes",
       `  ConnectTimeout ${SSH_CONNECT_TIMEOUT}`,
+      "  ServerAliveInterval 10",
+      "  ServerAliveCountMax 3",
       `  ProxyCommand ssh -W %h:%p ${jump}`,
       "  StrictHostKeyChecking no",
       `  UserKnownHostsFile ${NULL_DEVICE}`,
@@ -467,6 +538,232 @@ async function ensureHelper(context) {
 
 function removePoddyBlocks(content) {
   return content.replace(/# >>> poddy(?::[^\r\n]*)?\r?\n[\s\S]*?# <<< poddy(?::[^\r\n]*)?\r?\n?/g, "");
+}
+
+function backendBase(api) {
+  return String(api || "").replace(/\/$/, "");
+}
+
+// rememberConnection stores the portal API and desktop ticket for the workspace
+// so a remote window can poll for template updates without reopening the portal.
+async function rememberConnection(context, payload) {
+  if (!payload.api || !payload.workspace || !payload.ticket) return;
+  const all = { ...(context.globalState.get(CONNECTIONS_KEY) || {}) };
+  all[payload.workspace] = {
+    api: backendBase(payload.api),
+    ticket: payload.ticket,
+    updatedAt: Date.now(),
+  };
+  await context.globalState.update(CONNECTIONS_KEY, all);
+}
+
+function connectionForWorkspace(context, workspace) {
+  const all = context.globalState.get(CONNECTIONS_KEY) || {};
+  return all[workspace] || null;
+}
+
+async function markTemplateNotified(context, workspace, version) {
+  const all = { ...(context.globalState.get(NOTIFIED_KEY) || {}) };
+  all[workspace] = version;
+  await context.globalState.update(NOTIFIED_KEY, all);
+}
+
+function templateNotifiedVersion(context, workspace) {
+  const all = context.globalState.get(NOTIFIED_KEY) || {};
+  return all[workspace] || "";
+}
+
+// currentPoddyWorkspace returns the workspace name when this window is attached
+// to a poddy-managed remote, or an empty string otherwise.
+function currentPoddyWorkspace() {
+  const alias = currentPoddyAlias();
+  return alias ? alias.slice("poddy-desktop-".length) : "";
+}
+
+function currentPoddyAlias() {
+  if (vscode.env.remoteName !== "ssh-remote") return "";
+  const marker = "poddy-desktop-";
+  const folders = vscode.workspace.workspaceFolders || [];
+  for (const folder of folders) {
+    const authority = folder.uri.authority || "";
+    const index = authority.indexOf(marker);
+    if (index === -1) continue;
+    const workspace = authority.slice(index + marker.length);
+    if (workspace) return `${marker}${workspace}`;
+  }
+  return "";
+}
+
+function probeArgs(alias) {
+  return [
+    "-o", "BatchMode=yes",
+    "-o", `ConnectTimeout=${Math.ceil(WATCHDOG_PROBE_TIMEOUT_MS / 1000)}`,
+    "-o", "StrictHostKeyChecking=no",
+    "-o", `UserKnownHostsFile=${NULL_DEVICE}`,
+    "-o", "LogLevel=ERROR",
+    alias,
+    "true",
+  ];
+}
+
+async function probeSSH(alias) {
+  const args = probeArgs(alias);
+  try {
+    return await run("ssh", args, { timeoutMs: WATCHDOG_PROBE_TIMEOUT_MS });
+  } catch (err) {
+    if (!err || err.code !== "ENOENT" || process.platform !== "win32") throw err;
+    return run("C:\\Windows\\System32\\OpenSSH\\ssh.exe", args, {
+      timeoutMs: WATCHDOG_PROBE_TIMEOUT_MS,
+    });
+  }
+}
+
+// startReconnectWatchdog reloads the window automatically once the workspace SSH
+// endpoint answers again after an outage. Remote-SSH gives up reconnecting when
+// the server process restarts (pod restart) and only offers a manual
+// "Reload Window"; reloading here keeps the recovery seamless.
+function startReconnectWatchdog(context) {
+  let timer = null;
+  let stopped = false;
+
+  const schedule = (delay) => {
+    if (stopped) return;
+    timer = setTimeout(tick, delay);
+    if (typeof timer.unref === "function") timer.unref();
+  };
+
+  const tick = async () => {
+    if (stopped) return;
+    const alias = currentPoddyAlias();
+    if (!alias) {
+      schedule(WATCHDOG_HEALTHY_INTERVAL_MS);
+      return;
+    }
+    const state = watchdogStates.get(alias) || {
+      seenUp: false,
+      failures: 0,
+      armed: false,
+      reloading: false,
+    };
+    watchdogStates.set(alias, state);
+    if (state.reloading) return;
+
+    let up = false;
+    try {
+      await probeSSH(alias);
+      up = true;
+    } catch {
+      up = false;
+    }
+    if (stopped) return;
+
+    if (up) {
+      if (state.armed) {
+        state.reloading = true;
+        console.log(`[poddy] ${alias} is reachable again, reloading the window`);
+        try {
+          await vscode.commands.executeCommand("workbench.action.reloadWindow");
+        } catch (err) {
+          state.reloading = false;
+          console.log(`[poddy] window reload failed: ${err && err.message}`);
+        }
+        return;
+      }
+      state.seenUp = true;
+      state.failures = 0;
+      state.armed = false;
+      schedule(WATCHDOG_HEALTHY_INTERVAL_MS);
+      return;
+    }
+
+    if (state.seenUp) {
+      state.failures += 1;
+      if (state.failures >= WATCHDOG_ARM_FAILURES) state.armed = true;
+    }
+    schedule(WATCHDOG_DOWN_INTERVAL_MS);
+  };
+
+  context.subscriptions.push({
+    dispose() {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+    },
+  });
+  schedule(WATCHDOG_HEALTHY_INTERVAL_MS);
+}
+
+// startTemplateMonitor polls the portal for template updates so a window that is
+// already open still surfaces a new version. The desktop ticket is valid for
+// 12h, so the check simply goes quiet once it expires.
+function startTemplateMonitor(context) {
+  let timer = null;
+  let stopped = false;
+
+  const schedule = (delay) => {
+    if (stopped) return;
+    timer = setTimeout(tick, delay);
+    if (typeof timer.unref === "function") timer.unref();
+  };
+
+  const tick = async () => {
+    if (stopped) return;
+    try {
+      await checkTemplateUpdate(context);
+    } catch (err) {
+      console.log(`[poddy] template check failed: ${err && err.message}`);
+    }
+    schedule(TEMPLATE_CHECK_INTERVAL_MS);
+  };
+
+  context.subscriptions.push({
+    dispose() {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+    },
+  });
+  schedule(TEMPLATE_CHECK_DELAY_MS);
+}
+
+async function checkTemplateUpdate(context) {
+  const workspace = currentPoddyWorkspace();
+  if (!workspace) return;
+  const conn = connectionForWorkspace(context, workspace);
+  if (!conn || !conn.api || !conn.ticket) return;
+
+  const text = await getJSON(
+    `${conn.api}/api/desktop/workspace?ticket=${encodeURIComponent(conn.ticket)}`
+  );
+  let info;
+  try {
+    info = JSON.parse(text);
+  } catch {
+    return;
+  }
+  if (!info || !info.templateUpdateAvailable || !info.templateActiveVersion) return;
+  if (templateNotifiedVersion(context, workspace) === info.templateActiveVersion) return;
+
+  await markTemplateNotified(context, workspace, info.templateActiveVersion);
+  const choice = await vscode.window.showInformationMessage(
+    `Poddy: template version ${info.templateActiveVersion} is available for ${workspace}.`,
+    "Update now",
+    "Later"
+  );
+  if (choice !== "Update now") return;
+
+  try {
+    await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `Poddy: updating ${workspace}` },
+      () => postJSON(`${conn.api}/api/desktop/workspace/update`, {
+        ticket: conn.ticket,
+        version: info.templateActiveVersion,
+      })
+    );
+    vscode.window.showInformationMessage(
+      `Poddy: ${workspace} is updating to template ${info.templateActiveVersion}. Reconnect once it is ready.`
+    );
+  } catch (err) {
+    vscode.window.showWarningMessage(`Poddy: could not update the workspace: ${err.message || err}`);
+  }
 }
 
 function deactivate() {}

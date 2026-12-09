@@ -235,6 +235,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/desktop/workspace/start", s.desktopStartWorkspace)
 	mux.HandleFunc("POST /api/desktop/workspace/update", s.desktopUpdateWorkspace)
 	mux.HandleFunc("GET /api/desktop/ssh", s.desktopSSH)
+	mux.HandleFunc("GET /api/desktop/workspace", s.desktopWorkspaceInfo)
 	mux.HandleFunc("/api/workspaces/{name}/code/", s.browserVSCode)
 	mux.HandleFunc("/api/workspaces/{name}/lab", s.browserJupyterRedirect)
 	mux.HandleFunc("/api/workspaces/{name}/lab/", s.browserJupyter)

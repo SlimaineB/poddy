@@ -584,6 +584,7 @@ function renderCard(workspace) {
     update.className = "badge update";
     update.innerHTML = `${icon("sparkles")}<span>Update</span>`;
     update.title = `Template version ${workspace.templateActiveVersion || "new"} is available.`;
+    wireTemplateUpdateBadge(workspace, update);
     metaRow.append(update);
   }
 
@@ -1004,6 +1005,7 @@ function renderWorkspaceRow(workspace) {
     update.className = "badge update";
     update.textContent = "update";
     update.title = `Template version ${workspace.templateActiveVersion || "new"} is available.`;
+    wireTemplateUpdateBadge(workspace, update);
     templateCell.append(" ", update);
   }
 
@@ -2017,6 +2019,22 @@ function templateVersionControl(ws) {
     box.append(history);
   }
   return box;
+}
+
+function wireTemplateUpdateBadge(workspace, badge) {
+  if (!canManageWorkspace(workspace)) return;
+  badge.setAttribute("role", "button");
+  badge.tabIndex = 0;
+  badge.style.cursor = "pointer";
+  badge.title = `${badge.title} Click to update.`;
+  const apply = () => updateWorkspaceTemplate(workspace, workspace.templateActiveVersion, badge);
+  badge.addEventListener("click", apply);
+  badge.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      apply();
+    }
+  });
 }
 
 async function updateWorkspaceTemplate(workspace, version, element) {

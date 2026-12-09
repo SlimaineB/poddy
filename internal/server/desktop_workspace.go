@@ -100,6 +100,72 @@ func (s *Server) desktopUpdateWorkspace(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, workspace)
 }
 
+// desktopWorkspaceInfo returns the template state of the workspace a desktop
+// ticket belongs to. The VS Code extension polls it to surface a template
+// update while the window is already open, without reopening the portal.
+func (s *Server) desktopWorkspaceInfo(w http.ResponseWriter, r *http.Request) {
+	if s.Regions == nil && s.Workspaces == nil {
+		http.Error(w, "workspace not found", http.StatusNotFound)
+		return
+	}
+	claims, err := s.verifyDesktopTicket(strings.TrimSpace(r.URL.Query().Get("ticket")))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusUnauthorized)
+		return
+	}
+	type workspaceInfo struct {
+		Name                    string `json:"name"`
+		Phase                   string `json:"phase"`
+		Template                string `json:"template,omitempty"`
+		TemplateVersion         string `json:"templateVersion,omitempty"`
+		TemplateActiveVersion   string `json:"templateActiveVersion,omitempty"`
+		TemplateUpdateAvailable bool   `json:"templateUpdateAvailable"`
+	}
+
+	if s.Regions != nil {
+		_, info, err := s.Regions.FindWorkspace(r.Context(), claims.Workspace, s.hubAdminIdentity())
+		if err != nil {
+			writeRegionError(w, err)
+			return
+		}
+		if !strings.EqualFold(strings.TrimSpace(claims.Owner), strings.TrimSpace(info.Owner)) {
+			http.Error(w, "workspace not found", http.StatusNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, workspaceInfo{
+			Name:                    claims.Workspace,
+			Phase:                   info.Phase,
+			Template:                info.Template,
+			TemplateVersion:         info.TemplateVersion,
+			TemplateActiveVersion:   info.TemplateActiveVersion,
+			TemplateUpdateAvailable: info.TemplateUpdateAvailable,
+		})
+		return
+	}
+
+	if s.Workspaces == nil {
+		http.Error(w, "workspace not found", http.StatusNotFound)
+		return
+	}
+	current, err := s.Workspaces.GetWorkspace(r.Context(), claims.Workspace)
+	if err != nil {
+		http.Error(w, "workspace not found", http.StatusNotFound)
+		return
+	}
+	if !strings.EqualFold(strings.TrimSpace(claims.Owner), strings.TrimSpace(current.Owner)) {
+		http.Error(w, "workspace not found", http.StatusNotFound)
+		return
+	}
+	writeJSON(w, http.StatusOK, workspaceInfo{
+		Name:                    claims.Workspace,
+		Phase:                   current.Phase,
+		Template:                current.Template,
+		TemplateVersion:         current.TemplateVersion,
+		TemplateActiveVersion:   current.TemplateActiveVersion,
+		TemplateUpdateAvailable: current.TemplateUpdateAvailable,
+	})
+}
+
 // desktopStartWorkspace wakes a stopped workspace from the VS Code extension.
 // It is idempotent: a workspace that is already running is returned unchanged.
 func (s *Server) desktopStartWorkspace(w http.ResponseWriter, r *http.Request) {
