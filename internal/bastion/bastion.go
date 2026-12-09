@@ -681,13 +681,19 @@ func (b *Bastion) recordAudit(workspace, actor, actorType, sourceIP, outcome, me
 }
 
 func (b *Bastion) recordEvent(workspace, actor, actorType, sourceIP, action, outcome, message string) {
-	if b.Audit == nil {
+	RecordEvent(b.Audit, b.Manager.Namespace, workspace, actor, actorType, sourceIP, action, outcome, message)
+}
+
+// RecordEvent writes a workspace audit event. It is shared by the SSH bastion
+// and by region managers that only run the workspace agent broker.
+func RecordEvent(audit metadata.Auditor, namespace, workspace, actor, actorType, sourceIP, action, outcome, message string) {
+	if audit == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := b.Audit.RecordAudit(ctx, metadata.Event{
-		Namespace:  b.Manager.Namespace,
+	if err := audit.RecordAudit(ctx, metadata.Event{
+		Namespace:  namespace,
 		Actor:      actor,
 		ActorType:  actorType,
 		Action:     action,

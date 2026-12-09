@@ -4,10 +4,10 @@ description: "Connect to workspaces through an authenticated portal WebSocket or
 ---
 
 The desktop Poddy extension opens an authenticated WebSocket to
-`/api/desktop/ssh`, and the portal dials the workspace through the Kubernetes
-port-forward API or the regional tunnel. When the region advertises `edgeUrl`,
-the payload also contains `connectApi` and `connectTicket`, and the extension
-connects directly to that regional edge.
+`/api/desktop/ssh`, and the portal dials the workspace through its agent tunnel,
+or through the regional tunnel when the workspace lives in a region. When the
+region advertises `edgeUrl`, the payload also contains `connectApi` and
+`connectTicket`, and the extension connects directly to that regional edge.
 
 The portal SSH listener (`sshHost:sshPort`) serves the generated
 `Host poddy-ssh-*` config, manual `ssh`, `poddy ssh`, and JetBrains Gateway.
@@ -17,8 +17,10 @@ The portal SSH listener (`sshHost:sshPort`) serves the generated
 ```text
 Desktop VS Code / Cursor (Poddy extension → poddy-connect)
   └─ portal: WSS /api/desktop/ssh
-       ├─ portal ── port-forward / region tunnel ─► workspace pod :22
-       └─ regional edge ─────────────────────────────► workspace pod :22
+       ├─ portal ── agent tunnel ─► workspace pod :22
+       │  (region workspaces: region tunnel ─► region manager ─► agent tunnel)
+       └─ regional edge ── agent tunnel ─► workspace pod :22
+          (port-forward fallback when ssh.requireAgent=false)
 
 ssh / JetBrains Gateway
   └─ portal :2222
@@ -164,17 +166,23 @@ remove them from the key registry.
 
 With `regions` (or `regionsExistingSecret`) configured, the hub portal reaches
 region workspaces through the **outbound** region tunnel: it opens
-`tcp:<workspace>:22`, and the region manager port-forwards to the pod. No
-regional SSH Service, load balancer, peering, or inbound firewall rule is
-required, and the global `ssh.publicHost`/`ssh.publicPort` stay pointed at the
-hub for every workspace. Region `sshHost`/`sshPort` entries are legacy and
-ignored. A portal replica that does not own the region tunnel looks up the
-owner in a Kubernetes Lease and forwards the raw stream to that replica.
+`tcp:<workspace>:22`, and the region manager reaches the workspace through its
+**agent tunnel**. If the agent is down, the region manager falls back to
+Kubernetes port-forward unless `ssh.requireAgent=true`. No regional SSH Service,
+load balancer, peering, or inbound firewall rule is required, and the global
+`ssh.publicHost`/`ssh.publicPort` stay pointed at the hub for every workspace.
+Region `sshHost`/`sshPort` entries are legacy and ignored. A portal replica that
+does not own the region tunnel looks up the owner in a Kubernetes Lease and
+forwards the raw stream to that replica.
 
 Requirements and limits:
 
 - Hub and regions must mount the **same SSH CA** (for example the same
   `ssh.ca.existingSecret`), because the hub signs and the region portal verifies.
+- Each region must keep its workspace agent broker running (`ssh.agent.enabled`
+  and `-agent-addr`) for the agent path. Without it, region SSH uses
+  port-forward, or fails when the region manager runs with
+  `-ssh-require-agent=true`.
 - Relayed sessions accept a short-lived certificate or a self-service public key
   authorized for the workspace owner. Region-prefixed aliases such as
   `poddy-ssh-eu-<workspace>` resolve to the same workspace as `poddy-ssh-<workspace>`.

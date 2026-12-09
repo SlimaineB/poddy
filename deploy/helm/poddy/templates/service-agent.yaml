@@ -1,4 +1,4 @@
-{{- if and .Values.ssh.enabled .Values.ssh.agent.enabled (not .Values.regionManager.enabled) }}
+{{- if and .Values.ssh.enabled .Values.ssh.agent.enabled }}
 apiVersion: v1
 kind: Service
 metadata:

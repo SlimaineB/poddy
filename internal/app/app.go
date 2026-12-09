@@ -67,6 +67,9 @@ func Run(ctx context.Context, args []string) error {
 	if !cfg.RegionMode && cfg.SSHRequireAgent && cfg.AgentURL == "" && cfg.AgentAddr == "" {
 		return fmt.Errorf("workspace agent: -agent-url or -agent-addr is required when -ssh-require-agent=true")
 	}
+	if cfg.RegionMode && cfg.SSHRequireAgent && cfg.AgentAddr == "" {
+		return fmt.Errorf("workspace agent: -agent-addr is required when -ssh-require-agent=true in region mode")
+	}
 
 	sshCA, err := sshca.LoadOrGenerate(cfg.SSHCAKeyFile)
 	if err != nil {
@@ -305,6 +308,9 @@ func Run(ctx context.Context, args []string) error {
 	agentURL := cfg.AgentURL
 	if agentURL == "" && cfg.AgentAddr != "" {
 		agentURL = localAgentURL(cfg.AgentAddr)
+		if cfg.RegionMode {
+			log.Printf("workspace agent tunnel: -agent-url is empty; regional workspaces will receive %s, set -agent-url to a reachable Service URL", agentURL)
+		}
 	}
 	manager.AgentURL = agentURL
 	manager.AgentToken = func(workspace, owner string) (string, error) {
@@ -429,6 +435,35 @@ func Run(ctx context.Context, args []string) error {
 		go syncRegionKeys(ctx, hub, userKeyStore, 2*time.Minute, keySync)
 	}
 
+	regionNames := make([]string, 0, len(registry.All()))
+	for _, regionCfg := range registry.All() {
+		regionNames = append(regionNames, regionCfg.Name)
+	}
+	var presence tunnel.Presence
+	peerAddress := ""
+	if podIP := strings.TrimSpace(os.Getenv("PODDY_POD_IP")); podIP != "" && cfg.AgentAddr != "" && agentKey != "" {
+		namespace := strings.TrimSpace(cfg.Namespace)
+		if namespace == "" {
+			namespace = strings.TrimSpace(os.Getenv("PODDY_POD_NAMESPACE"))
+		}
+		if _, port, splitErr := net.SplitHostPort(cfg.AgentAddr); splitErr == nil {
+			peerAddress = net.JoinHostPort(podIP, port)
+			presence = &k8s.LeasePresence{Client: client, Namespace: namespace, InstanceID: cfg.InstanceID}
+		}
+	}
+	if hub != nil && regionTunnel != nil {
+		hub.SetTunnel(&tunnel.PeerRegionDialer{Local: regionTunnel, Presence: presence, Address: peerAddress, Key: []byte(agentKey)})
+	}
+	sshBastion, agentBroker, err := startBastion(ctx, cfg, manager, keyring, metadataAuditor, agentSigner, sshCA, accessStore, regionTunnel, regionNames, presence, peerAddress, agentKey)
+	if err != nil {
+		return err
+	}
+	peer := &tunnel.PeerDialer{
+		Broker:   agentBroker,
+		Presence: presence,
+		Address:  peerAddress,
+		Key:      []byte(agentKey),
+	}
 	if cfg.RegionMode && cfg.RegionHubURL != "" {
 		target := localHTTPTarget(cfg.Addr)
 		if target == "" {
@@ -439,6 +474,17 @@ func Run(ctx context.Context, args []string) error {
 			Region: cfg.RegionName,
 			Target: target,
 			DialWorkspace: func(ctx context.Context, workspace string, port int) (net.Conn, error) {
+				if port == 22 {
+					if agentBroker != nil {
+						if conn, err := peer.DialWorkspace(ctx, workspace, port); err == nil {
+							return conn, nil
+						} else if cfg.SSHRequireAgent {
+							return nil, fmt.Errorf("workspace agent: %w", err)
+						}
+					} else if cfg.SSHRequireAgent {
+						return nil, fmt.Errorf("workspace %q has no agent tunnel", workspace)
+					}
+				}
 				pod, err := manager.Get(ctx, workspace)
 				if err != nil {
 					return nil, err
@@ -466,30 +512,6 @@ func Run(ctx context.Context, args []string) error {
 				log.Printf("region tunnel stopped: %v", err)
 			}
 		}()
-	}
-
-	regionNames := make([]string, 0, len(registry.All()))
-	for _, regionCfg := range registry.All() {
-		regionNames = append(regionNames, regionCfg.Name)
-	}
-	var presence tunnel.Presence
-	peerAddress := ""
-	if podIP := strings.TrimSpace(os.Getenv("PODDY_POD_IP")); podIP != "" && cfg.AgentAddr != "" && agentKey != "" {
-		namespace := strings.TrimSpace(cfg.Namespace)
-		if namespace == "" {
-			namespace = strings.TrimSpace(os.Getenv("PODDY_POD_NAMESPACE"))
-		}
-		if _, port, splitErr := net.SplitHostPort(cfg.AgentAddr); splitErr == nil {
-			peerAddress = net.JoinHostPort(podIP, port)
-			presence = &k8s.LeasePresence{Client: client, Namespace: namespace, InstanceID: cfg.InstanceID}
-		}
-	}
-	if hub != nil && regionTunnel != nil {
-		hub.SetTunnel(&tunnel.PeerRegionDialer{Local: regionTunnel, Presence: presence, Address: peerAddress, Key: []byte(agentKey)})
-	}
-	sshBastion, err := startBastion(ctx, cfg, manager, keyring, metadataAuditor, agentSigner, sshCA, accessStore, regionTunnel, regionNames, presence, peerAddress, agentKey)
-	if err != nil {
-		return err
 	}
 	if sshBastion != nil {
 		if hub != nil {
@@ -561,6 +583,17 @@ func Run(ctx context.Context, args []string) error {
 			}
 			if !region.IsNotFound(err) {
 				return nil, err
+			}
+		}
+		if port == 22 {
+			if agentBroker != nil {
+				if conn, err := peer.DialWorkspace(ctx, workspace, port); err == nil {
+					return conn, nil
+				} else if cfg.SSHRequireAgent {
+					return nil, fmt.Errorf("workspace agent: %w", err)
+				}
+			} else if cfg.SSHRequireAgent {
+				return nil, fmt.Errorf("workspace %q has no agent tunnel", workspace)
 			}
 		}
 		pod, err := manager.Get(ctx, workspace)
@@ -1078,36 +1111,55 @@ func hostName() string {
 	return name
 }
 
-func startBastion(ctx context.Context, cfg config.Config, manager *k8s.Manager, keys sshkeys.Keyring, audit metadata.Auditor, signer *tunnel.TokenSigner, ca *sshca.CA, accessStore access.Store, regionTunnel *tunnel.RegionBroker, regionNames []string, presence tunnel.Presence, peerAddress, agentKey string) (*bastion.Bastion, error) {
+func startBastion(ctx context.Context, cfg config.Config, manager *k8s.Manager, keys sshkeys.Keyring, audit metadata.Auditor, signer *tunnel.TokenSigner, ca *sshca.CA, accessStore access.Store, regionTunnel *tunnel.RegionBroker, regionNames []string, presence tunnel.Presence, peerAddress, agentKey string) (*bastion.Bastion, *tunnel.Broker, error) {
 	if cfg.SSHAddr == "" {
-		// Portals without a public SSH listener still need the cluster-internal
-		// peer dial endpoint so any replica can forward a region stream to the
-		// replica that owns the region tunnel.
-		if cfg.AgentAddr != "" && agentKey != "" && regionTunnel != nil {
-			handler := tunnel.DialHandler{Key: []byte(agentKey), RegionTunnel: regionTunnel}
-			agentServer, err := startAgentServer(cfg.AgentAddr, handler)
-			if err != nil {
-				return nil, err
-			}
-			go func() {
-				<-ctx.Done()
-				_ = agentServer.Close()
-			}()
-			if presence != nil {
-				go tunnel.ReportPresence(ctx, presence, nil, regionTunnel, peerAddress)
-			}
+		// Portals without a public SSH listener still run the workspace agent
+		// broker so regional workspaces can refresh credentials. They also need
+		// the cluster-internal peer dial endpoint so any replica can forward a
+		// workspace stream to the replica that owns the agent session.
+		if cfg.AgentAddr == "" {
+			return nil, nil, nil
 		}
-		return nil, nil
+		broker := tunnel.NewBroker(signer)
+		configureAgentBroker(broker, cfg, manager)
+		workspaceAgent := bastion.WorkspaceAgentHandler(manager, broker, func(workspace, owner, sourceIP, action, outcome, message string) {
+			bastion.RecordEvent(audit, manager.Namespace, workspace, owner, "workspace", sourceIP, action, outcome, message)
+		})
+		var handler http.Handler = workspaceAgent
+		if agentKey != "" {
+			peers := tunnel.DialHandler{Key: []byte(agentKey), Broker: broker, RegionTunnel: regionTunnel}
+			handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/internal/dial" {
+					peers.ServeHTTP(w, r)
+					return
+				}
+				workspaceAgent.ServeHTTP(w, r)
+			})
+		}
+		agentServer, err := startAgentServer(cfg.AgentAddr, handler)
+		if err != nil {
+			broker.Close()
+			return nil, nil, err
+		}
+		go func() {
+			<-ctx.Done()
+			_ = agentServer.Close()
+			broker.Close()
+		}()
+		if presence != nil {
+			go tunnel.ReportPresence(ctx, presence, broker, regionTunnel, peerAddress)
+		}
+		return nil, broker, nil
 	}
 	if cfg.SSHRequireAgent && cfg.AgentAddr == "" {
-		return nil, fmt.Errorf("ssh bastion: -agent-addr is required when -ssh-require-agent=true")
+		return nil, nil, fmt.Errorf("ssh bastion: -agent-addr is required when -ssh-require-agent=true")
 	}
 	broker := tunnel.NewBroker(signer)
 	configureAgentBroker(broker, cfg, manager)
 	sshBastion, err := bastion.New(cfg.SSHAddr, manager, keys, cfg.SSHHostKey)
 	if err != nil {
 		broker.Close()
-		return nil, fmt.Errorf("ssh bastion: %w", err)
+		return nil, nil, fmt.Errorf("ssh bastion: %w", err)
 	}
 	sshBastion.Audit = audit
 	sshBastion.Broker = broker
@@ -1131,13 +1183,13 @@ func startBastion(ctx context.Context, cfg config.Config, manager *k8s.Manager, 
 	sshBastion.Access = accessStore
 	if err := sshBastion.Listen(); err != nil {
 		broker.Close()
-		return nil, fmt.Errorf("ssh bastion: %w", err)
+		return nil, nil, fmt.Errorf("ssh bastion: %w", err)
 	}
 	if cfg.AgentAddr != "" {
 		agentServer, err := startAgentServer(cfg.AgentAddr, sshBastion.AgentHandler())
 		if err != nil {
 			_ = sshBastion.Close()
-			return nil, err
+			return nil, nil, err
 		}
 		sshBastion.AgentServer = agentServer
 	}
@@ -1147,7 +1199,7 @@ func startBastion(ctx context.Context, cfg config.Config, manager *k8s.Manager, 
 			log.Printf("ssh bastion: %v", err)
 		}
 	}()
-	return sshBastion, nil
+	return sshBastion, broker, nil
 }
 
 func oidcConfigured(cfg config.Config) bool {

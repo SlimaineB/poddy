@@ -90,10 +90,15 @@ sessions; workspaces, PVCs, and their pods are owned by Kubernetes.
 - **Region replicas**: set `replicaCount` above one on the region release too.
   Each replica opens its own outbound tunnel. The hub picks a live session and
   forwards region requests to the tunnel owner, so no sticky load balancer is
-  needed.
+  needed. For workspace SSH, the tunnel owner forwards the stream to the
+  replica that owns the workspace agent session through the internal agent
+  port; port-forward is only a fallback when the agent is down.
 - **Shared SSH CA**: the hub and every region must mount the same
   `ssh.ca.existingSecret`. Otherwise the hub signs a certificate that the
   region workspace does not trust.
+- **Shared agent key**: the hub and every region must use the same
+  `ssh.agent.existingSecret` (key `agent-key`). Region managers sign workspace
+  agent tokens; the hub verifies them when the CLI refreshes credentials.
 - **PostgreSQL**: the chart does not make PostgreSQL highly available. Use a
   managed database or a PostgreSQL operator with backups and failover; the hub
   replicas only provide application HA.
@@ -183,12 +188,18 @@ defaultTemplate: base
 
 ssh:
   # The hub terminates SSH for every workspace. Keep this enabled in regions so
-  # the shared CA is mounted and workspace authorized_keys trusts hub-issued
-  # certificates. The chart does not create an SSH Service or listener in a
-  # region manager.
+  # the shared CA is mounted, the workspace agent listener runs, and workspace
+  # authorized_keys trusts hub-issued certificates. The chart does not create an
+  # SSH Service or listener in a region manager, but it does expose the agent
+  # Service. The region manager uses the agent tunnel for workspace SSH and
+  # falls back to port-forward when the agent is down.
   enabled: true
   publicHost: ssh.hub.example.com
   publicPort: 2222
+  agent:
+    # Same HMAC key as the hub, so regional workspace agent tokens are accepted
+    # by the central portal.
+    existingSecret: poddy-agent-key
   ca:
     existingSecret: poddy-ssh-ca
 
@@ -393,6 +404,7 @@ local-path before continuing.
 export TOKEN="$(openssl rand -hex 32)"
 export PGPASSWORD="$(openssl rand -hex 16)"
 export REGION_KEY="$(openssl rand -hex 32)"
+export AGENT_KEY="$(openssl rand -hex 32)"
 
 kubectl -n poddy-system create secret generic poddy-auth \
   --from-literal=token="$TOKEN"
@@ -410,6 +422,8 @@ ssh-keygen -q -t ed25519 -N '' -f /tmp/poddy-ha-host-key
 for ns in poddy-system poddy-eu; do
   kubectl -n "$ns" create secret generic poddy-ssh-ca \
     --from-file=ssh-ca-key=/tmp/poddy-ha-ca
+  kubectl -n "$ns" create secret generic poddy-agent-key \
+    --from-literal=agent-key="$AGENT_KEY"
 done
 kubectl -n poddy-system create secret generic poddy-host-key \
   --from-file=ssh_host_ed25519_key=/tmp/poddy-ha-host-key
@@ -438,6 +452,7 @@ helm upgrade --install poddy deploy/helm/poddy -n poddy-system \
   --set ssh.publicPort=30022 \
   --set ssh.existingHostKeySecret=poddy-host-key \
   --set ssh.ca.existingSecret=poddy-ssh-ca \
+  --set ssh.agent.existingSecret=poddy-agent-key \
   --set workspaceNamespace=poddy-workspaces \
   --set createWorkspaceNamespace=false \
   --set-string regions[0].name=eu \
@@ -469,6 +484,7 @@ helm upgrade --install poddy-eu deploy/helm/poddy -n poddy-eu \
   --set ssh.publicHost=127.0.0.1 \
   --set ssh.publicPort=30022 \
   --set ssh.ca.existingSecret=poddy-ssh-ca \
+  --set ssh.agent.existingSecret=poddy-agent-key \
   --wait --timeout 10m
 ```
 

@@ -131,7 +131,7 @@ spec:
             - -ssh-drain-timeout={{ .Values.ssh.drainTimeout }}
             {{- end }}
             - -ssh-user-keys-configmap={{ include "poddy.fullname" . }}-user-ssh-keys
-            {{- if and .Values.ssh.enabled .Values.ssh.agent.enabled (not .Values.regionManager.enabled) }}
+            {{- if and .Values.ssh.enabled .Values.ssh.agent.enabled }}
             - -agent-url={{ include "poddy.agentURL" . }}
             - -agent-token-ttl={{ .Values.ssh.agent.tokenTtl }}
             {{- end }}
@@ -486,11 +486,11 @@ spec:
             - name: ssh
               containerPort: 2222
               protocol: TCP
-            {{- if .Values.ssh.agent.enabled }}
+            {{- end }}
+            {{- if and .Values.ssh.enabled .Values.ssh.agent.enabled }}
             - name: agent
               containerPort: {{ .Values.ssh.agent.port }}
               protocol: TCP
-            {{- end }}
             {{- end }}
             {{- if $metricsEnabled }}
             - name: metrics

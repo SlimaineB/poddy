@@ -44,14 +44,19 @@ under memory pressure, `poddy-ssh-start` routes SSH sessions through
 agent keep the lower score. When the container has `CAP_SYS_RESOURCE` (trusted
 template), the start script lowers both to -1000. SSH sessions are not resumable
 and reconnect after the workspace recovers. The portal falls back to Kubernetes
-port-forward only when `ssh.requireAgent=false`. Region workspaces use the region
-manager's outbound tunnel instead.
+port-forward only when `ssh.requireAgent=false`. Region SSH goes through the
+region manager's outbound tunnel, and the region manager reaches the workspace
+through its agent tunnel, falling back to port-forward only when the agent is
+down. The region manager's agent broker also refreshes workspace credentials.
 
 ## Multi-region
 
 A central portal can front one or more regions. Each region runs the same image
-in region-manager mode (`-region-mode`) with no SSH listener and no agent.
-The central portal keeps auth, RBAC, users, templates, metadata, and
+in region-manager mode (`-region-mode`) with no SSH listener, but it still runs
+the workspace agent broker so regional workspaces can refresh credentials
+locally and the region manager can reach workspace SSH without a Kubernetes
+port-forward per workspace. The central portal keeps auth, RBAC, users,
+templates, metadata, and
 the UI; regions keep workspace StatefulSets, PVCs, and local state. The hub
 reaches region workspaces for HTTP and SSH through the region's outbound
 tunnel.
@@ -217,9 +222,10 @@ default.
 
 poddy ships two Go binaries from one module:
 
-- `poddy` (`main.go`) runs the portal, embeds the web UI, and serves SSH plus the
-  workspace agent broker in-process when `-ssh-addr` and `-agent-addr` are set.
-  This is what the Helm chart deploys.
+- `poddy` (`main.go`) runs the portal, embeds the web UI, and serves SSH when
+  `-ssh-addr` is set plus the workspace agent broker when `-agent-addr` is set.
+  Region managers use the agent broker without an SSH listener. This is what the
+  Helm chart deploys.
 - `poddy-bastion` (`cmd/poddy-bastion`) is a legacy standalone entry point; the
   chart no longer deploys it.
 

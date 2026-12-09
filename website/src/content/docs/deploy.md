@@ -388,11 +388,21 @@ ssh:
   # endpoint, not at a region-specific hostname.
   publicHost: ssh.example.com
   publicPort: 2222
+  agent:
+    # Same HMAC key as the hub, so regional workspace agent tokens are accepted
+    # by the central portal.
+    existingSecret: poddy-agent-key
   ca:
     existingSecret: poddy-ssh-ca
 ```
 
-The hub ingress must forward WebSocket upgrades for
+Region managers run the workspace agent listener even though they have no SSH
+listener. They use the agent tunnel to reach workspace SSH through the region
+tunnel, so the hub does not open a Kubernetes port-forward per workspace on the
+hot path. If the agent is down, SSH falls back to port-forward unless
+`-ssh-require-agent=true` is set through `extraArgs`. The hub and every region
+must share `ssh.agent.existingSecret` (key `agent-key`). The hub ingress must
+forward WebSocket upgrades for
 `/api/internal/region/tunnel`. Region keys are shared secrets: rotate them by
 updating the hub Secret and the region Secret, then restarting the region
 Deployment. The hub tolerates a region being unavailable for list/topology by
@@ -655,8 +665,8 @@ SSH runs inside the portal Deployment; `replicaCount` also scales SSH.
 | `auth.tokenAdmin` | Treat the shared token as a global admin (default `false`). Keep false with OIDC or multiple users. |
 | `ssh.authorizedKeys` | Optional administrator-managed public keys. The comment binds a key to an owner (`user:alice@example.com`) or marks it admin (`admin`, `*`). Teams normally use the portal's **SSH keys** page instead. |
 | `ssh.allowUnmappedKeys` | Allow keys without an owner comment to access every workspace (legacy, insecure; default `false`). |
-| `ssh.requireAgent` | Require the outbound workspace agent tunnel and disable the Kubernetes port-forward fallback (default `true`). Set `false` to keep the fallback. |
-| `ssh.agent.enabled` | Inject the agent URL/token and run the portal agent listener (default `true`). Region managers skip it. |
+| `ssh.requireAgent` | Require the outbound workspace agent tunnel and disable the Kubernetes port-forward fallback (default `true`). Set `false` to keep the fallback. Region managers do not receive this flag by default; pass it through `extraArgs` to disable the regional port-forward fallback. |
+| `ssh.agent.enabled` | Inject the agent URL/token and run the portal agent listener (default `true`). Region managers run it too, so regional workspaces refresh tokens locally. |
 | `ssh.agent.port` | Private ClusterIP port for the agent listener (default `8091`). |
 | `ssh.agent.url` | Agent URL injected into workspaces. Empty derives `http://<fullname>-agent.<namespace>.svc:<port>`. |
 | `ssh.agent.tokenTtl` | Workspace agent token lifetime (default `1h`). Tokens renew over the tunnel, are refreshed in the workspace Secret for reconnects, and are scoped to one workspace. |
@@ -676,7 +686,9 @@ key or short-lived certificate, reads the target host from the `direct-tcpip`
 request (`poddy-ssh-<name>` or `poddy-<name>`), looks up the workspace and its
 `poddy.io/owner` annotation, authorizes the identity for that owner, then opens
 a multiplexed stream to the workspace agent or, as a fallback, a Kubernetes
-port-forward to pod port 22. Region workspaces use the outbound region tunnel.
+port-forward to pod port 22. Region workspaces use the outbound region tunnel;
+the region manager then reaches the workspace through its agent tunnel, with
+port-forward as a fallback.
 
 A key mapped to `alice@example.com` cannot reach a workspace owned by `bob@example.com`; the channel is rejected with `not authorized for this workspace`. Admin keys (`admin` or `*`) can reach every workspace for break-glass access.
 

@@ -13,6 +13,9 @@ import (
 )
 
 func (b *Bastion) AgentHandler() http.Handler {
+	workspace := WorkspaceAgentHandler(b.Manager, b.Broker, func(workspace, owner, sourceIP, action, outcome, message string) {
+		b.recordEvent(workspace, owner, "workspace", sourceIP, action, outcome, message)
+	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/internal/dial" {
 			b.handleInternalDial(w, r)
@@ -23,11 +26,19 @@ func (b *Bastion) AgentHandler() http.Handler {
 			http.Error(w, "draining", http.StatusServiceUnavailable)
 			return
 		}
-		if b.Broker == nil {
+		workspace.ServeHTTP(w, r)
+	})
+}
+
+// WorkspaceAgentHandler serves the outbound workspace-agent tunnel. Region
+// managers use it to run the agent broker without an SSH listener.
+func WorkspaceAgentHandler(manager *k8s.Manager, broker *tunnel.Broker, record func(workspace, owner, sourceIP, action, outcome, message string)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if broker == nil {
 			http.Error(w, "agent tunnel is not configured", http.StatusNotFound)
 			return
 		}
-		claims, err := b.Broker.Authenticate(r)
+		claims, err := broker.Authenticate(r)
 		if err != nil {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -36,7 +47,7 @@ func (b *Bastion) AgentHandler() http.Handler {
 			http.Error(w, "workspace mismatch", http.StatusForbidden)
 			return
 		}
-		pod, err := b.Manager.Get(r.Context(), claims.Workspace)
+		pod, err := manager.Get(r.Context(), claims.Workspace)
 		if err != nil {
 			http.Error(w, "workspace not found", http.StatusNotFound)
 			return
@@ -51,13 +62,18 @@ func (b *Bastion) AgentHandler() http.Handler {
 		}
 
 		sourceIP := remoteIP(r.RemoteAddr)
-		b.recordEvent(claims.Workspace, claims.Owner, "workspace", sourceIP, "ssh.agent.connect", "success", "")
-		if err := b.Broker.ServeAgent(w, r, claims); err != nil {
+		logEvent := func(action, outcome, message string) {
+			if record != nil {
+				record(claims.Workspace, claims.Owner, sourceIP, action, outcome, message)
+			}
+		}
+		logEvent("ssh.agent.connect", "success", "")
+		if err := broker.ServeAgent(w, r, claims); err != nil {
 			log.Printf("ssh agent %s: %v", strings.ReplaceAll(strings.ReplaceAll(claims.Workspace, "\n", " "), "\r", " "), strings.ReplaceAll(strings.ReplaceAll(err.Error(), "\n", " "), "\r", " "))
-			b.recordEvent(claims.Workspace, claims.Owner, "workspace", sourceIP, "ssh.agent.disconnect", "error", err.Error())
+			logEvent("ssh.agent.disconnect", "error", err.Error())
 			return
 		}
-		b.recordEvent(claims.Workspace, claims.Owner, "workspace", sourceIP, "ssh.agent.disconnect", "success", "")
+		logEvent("ssh.agent.disconnect", "success", "")
 	})
 }
 

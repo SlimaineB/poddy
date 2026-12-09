@@ -335,7 +335,8 @@ ssh:
   allowUnmappedKeys: false
   # Require the outbound workspace agent tunnel. When true, the portal never
   # uses the Kubernetes port-forward API to reach hub workspace pods. Region
-  # workspaces always use the region tunnel.
+  # managers prefer the agent tunnel for SSH and fall back to port-forward
+  # unless -ssh-require-agent=true is set through extraArgs.
   requireAgent: true
   # On SIGTERM, reject new SSH connections immediately, then keep existing
   # sessions for drainTimeout before closing the listener.
@@ -353,8 +354,9 @@ ssh:
     key: ""
   agent:
     enabled: true
-    # Run poddy-agent inside the workspace container. Custom workspace images
-    # must include /usr/local/bin/poddy-agent; the bundled images already do.
+    # Run poddy-agent inside the workspace container and the agent listener in
+    # the portal. Custom workspace images must include /usr/local/bin/poddy-agent;
+    # the bundled images already do. Region managers run the listener without SSH.
     # URL injected into workspace pods. Empty derives the in-cluster Service URL
     # http://<release>-agent.<namespace>.svc:<port>.
     url: ""
